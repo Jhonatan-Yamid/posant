@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { productSchema, ingredientSchema } from '@/config/schemas';
+import { productSchema, ingredientSchema, userSchema, branchSchema } from '@/config/schemas';
 
 const moneyField = (name, label, required = true) => ({
   name,
@@ -160,6 +160,69 @@ export const ENTITIES = {
       { name: 'description', label: 'Descripción', type: 'textarea', required: true },
       { name: 'alertTime', label: 'Fecha y hora', type: 'datetime-local', required: true },
       { name: 'repeatWeekly', label: 'Repetir semanalmente', type: 'boolean' },
+    ],
+  },
+  users: {
+    resource: 'users',
+    model: 'User',
+    title: 'Usuarios',
+    singular: 'Usuario',
+    apiPath: '/api/users',
+    permissions: {
+      read: 'users:read',
+      create: 'users:create',
+      update: 'users:update',
+    },
+    searchFields: ['username', 'email'],
+    include: { defaultBranch: { select: { id: true, name: true } } },
+    fieldOptions: {
+      role: [
+        { value: 'ADMIN', label: 'Administrador' },
+        { value: 'WORKER', label: 'Mesero / Cocina' },
+      ],
+    },
+    schema: userSchema,
+    columns: [
+      { key: 'username', label: 'Usuario', primary: true },
+      { key: 'email', label: 'Correo' },
+      { key: 'role', label: 'Rol', badge: true },
+      { key: 'defaultBranch', label: 'Sucursal' },
+      { key: 'isActive', label: 'Activo' },
+    ],
+    fields: [
+      { name: 'username', label: 'Usuario', type: 'text', required: true },
+      { name: 'email', label: 'Correo', type: 'email', required: true },
+      { name: 'password', label: 'Contraseña', type: 'password', required: true },
+      { name: 'role', label: 'Rol', type: 'select', required: true, default: 'WORKER' },
+      { name: 'defaultBranchId', label: 'Sucursal por defecto', type: 'select' },
+      { name: 'isActive', label: 'Activo', type: 'boolean', default: true },
+    ],
+  },
+  branches: {
+    resource: 'branches',
+    model: 'Branch',
+    title: 'Sucursales',
+    singular: 'Sucursal',
+    apiPath: '/api/branches',
+    permissions: {
+      read: 'branches:read',
+      create: 'branches:create',
+      update: 'branches:update',
+    },
+    searchFields: ['name', 'address', 'phone'],
+    schema: branchSchema,
+    columns: [
+      { key: 'name', label: 'Sucursal', primary: true },
+      { key: 'address', label: 'Dirección' },
+      { key: 'phone', label: 'Teléfono' },
+      { key: 'isActive', label: 'Activa' },
+    ],
+    fields: [
+      { name: 'name', label: 'Nombre', type: 'text', required: true },
+      { name: 'address', label: 'Dirección', type: 'text' },
+      { name: 'phone', label: 'Teléfono', type: 'text' },
+      { name: 'printerApi', label: 'API de impresora térmica', type: 'text' },
+      { name: 'isActive', label: 'Activa', type: 'boolean', default: true },
     ],
   },
 };

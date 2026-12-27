@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { can, PERMISSIONS } from '@/config/permissions';
+import { userSchema, branchSchema, platformTenantSchema } from '@/config/schemas';
 import CapabilityRegistry from '@/modules/registry/capability-registry';
 import { getInventoryStrategy } from '@/modules/strategies/inventory';
 import { applyStockChanges } from '@/core/inventory/stock-policy';
@@ -34,8 +35,30 @@ test('RBAC: WORKER solo inventario + ventas/impresión/compartir', () => {
     assert.equal(can('WORKER', permission), true, permission);
   }
   for (const permission of Object.keys(PERMISSIONS)) {
-    assert.equal(can('ADMIN', permission), true, permission);
+    assert.equal(can('ADMIN', permission), permission !== 'platform:manage', permission);
+    assert.equal(can('SUPERADMIN', permission), permission === 'platform:manage', permission);
   }
+  assert.equal(can('WORKER', 'users:read'), false);
+  assert.equal(can('WORKER', 'users:create'), false);
+  assert.equal(can('WORKER', 'branches:read'), false);
+  assert.equal(can('WORKER', 'branches:create'), false);
+});
+
+// 1b. Esquemas de alta de usuarios, sucursales y tenants de plataforma
+test('Esquemas bloquean escalada de roles y validan datos de alta', () => {
+  assert.throws(() => userSchema.parse({ username: 'x', email: 'x@x.com', password: '123456', role: 'SUPERADMIN' }));
+  assert.equal(userSchema.parse({ username: 'mesero', email: 'm@x.com', password: '123456' }).role, 'WORKER');
+  assert.equal(branchSchema.parse({ name: 'Sede Norte' }).isActive, true);
+  assert.equal(
+    platformTenantSchema.parse({
+      slug: 'Mi-Tienda', name: 'Mi Tienda', adminEmail: 'admin@x.com',
+      adminUsername: 'admin', adminPassword: 'clave123',
+    }).slug,
+    'mi-tienda'
+  );
+  assert.throws(() => platformTenantSchema.parse({
+    slug: 'slug inválido', name: 'X', adminEmail: 'a@x.com', adminUsername: 'a', adminPassword: 'clave123',
+  }));
 });
 
 // 2. CapabilityRegistry: único punto de resolución por perfil + overrides

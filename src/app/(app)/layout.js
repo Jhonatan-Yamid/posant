@@ -8,6 +8,7 @@ import CapabilityRegistry from '@/modules/registry/capability-registry';
 export default async function ProtectedLayout({ children }) {
   const ctx = await getContext();
   if (!ctx) redirect('/login');
+  if (ctx.role === 'SUPERADMIN') redirect('/platform');
 
   const [tenant, user, branches, games] = await Promise.all([
     prisma.tenant.findUnique({

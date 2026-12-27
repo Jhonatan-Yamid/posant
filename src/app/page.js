@@ -3,5 +3,6 @@ import { getContext } from '@/core/tenancy/context';
 
 export default async function Home() {
   const ctx = await getContext();
-  redirect(ctx ? '/pos' : '/login');
+  if (!ctx) redirect('/login');
+  redirect(ctx.role === 'SUPERADMIN' ? '/platform' : '/pos');
 }

@@ -46,7 +46,30 @@ async function seedTenant({ slug, name, type, nit, adminPassword }) {
   return { tenant, branch, admin };
 }
 
+async function seedSuperAdmin() {
+  const email = process.env.SUPERADMIN_EMAIL ?? 'superadmin@posant.demo';
+  const username = process.env.SUPERADMIN_USERNAME ?? 'superadmin';
+  const password = process.env.SUPERADMIN_PASSWORD ?? 'super123';
+  const hash = await bcrypt.hash(password, 10);
+  const existing = await prisma.user.findFirst({
+    where: { tenantId: null, role: 'SUPERADMIN', OR: [{ email }, { username }] },
+  });
+  if (existing) {
+    await prisma.user.update({
+      where: { id: existing.id },
+      data: { email, username, password: hash, role: 'SUPERADMIN', isActive: true, defaultBranchId: null },
+    });
+  } else {
+    await prisma.user.create({
+      data: { tenantId: null, email, username, password: hash, role: 'SUPERADMIN', defaultBranchId: null },
+    });
+  }
+  return email;
+}
+
 async function main() {
+  const superEmail = await seedSuperAdmin();
+
   // Demo tenant 1: restaurant / recipe-first
   const { tenant, branch, admin } = await seedTenant({
     slug: 'hierba-mala',
@@ -149,6 +172,7 @@ async function main() {
   });
 
   console.log('Seed listo:');
+  console.log(`  SUPERADMIN (sin tenant) = ${superEmail} / ${process.env.SUPERADMIN_PASSWORD ?? 'super123'} | panel /platform`);
   console.log('  tenantSlug = hierba-mala | admin@posant.demo / admin123 | worker@posant.demo / worker123');
   console.log('  tenantSlug = fruver-demo | admin@posant.demo / fruver123 | worker@posant.demo / worker123');
 }

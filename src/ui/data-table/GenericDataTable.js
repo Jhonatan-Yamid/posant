@@ -8,6 +8,8 @@ const formatValue = (column, row) => {
   if (column.type === 'currency') return `$${Number(raw).toLocaleString('es-CO')}`;
   if (column.type === 'number') return Number(raw).toLocaleString('es-CO');
   if (column.type === 'date') return new Date(raw).toLocaleString('es-CO');
+  if (typeof raw === 'boolean') return raw ? 'Sí' : 'No';
+  if (typeof raw === 'object') return raw.name ?? raw.username ?? '—';
   return String(raw);
 };
 

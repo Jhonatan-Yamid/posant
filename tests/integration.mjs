@@ -6,6 +6,7 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 require('dotenv').config();
 const { PrismaClient } = require('@prisma/client');
+const bcrypt = require('bcryptjs');
 
 const BASE = process.env.POSANT_BASE_URL ?? 'http://127.0.0.1:3000';
 const db = new PrismaClient();
@@ -22,7 +23,7 @@ async function check(name, fn) {
   }
 }
 
-async function login(tenantSlug, identifier, password) {
+async function login(tenantSlug, identifier, password, { expectTenant = true, allowDenied = false } = {}) {
   const jar = new Map();
   const storeCookies = (res) => {
     for (const c of res.headers.getSetCookie?.() ?? []) {
@@ -48,7 +49,13 @@ async function login(tenantSlug, identifier, password) {
   storeCookies(res);
   const sessionRes = await fetch(`${BASE}/api/auth/session`, { headers: { cookie: cookieHeader() } });
   const session = await sessionRes.json();
-  assert.ok(session?.user?.tenantId, `Login failed for ${tenantSlug}/${identifier}: ${JSON.stringify(session)}`);
+  if (!allowDenied) {
+    if (expectTenant) {
+      assert.ok(session?.user?.tenantId, `Login failed for ${tenantSlug}/${identifier}: ${JSON.stringify(session)}`);
+    } else {
+      assert.ok(session?.user?.id, `Login failed for ${identifier}: ${JSON.stringify(session)}`);
+    }
+  }
   return {
     session,
     async api(path, { method = 'GET', body } = {}) {
@@ -62,6 +69,17 @@ async function login(tenantSlug, identifier, password) {
       return { status: r.status, body: json };
     },
   };
+}
+
+async function apiAnonymous(path, { method = 'GET', body } = {}) {
+  const r = await fetch(`${BASE}${path}`, {
+    method,
+    headers: { ...(body ? { 'content-type': 'application/json' } : {}), },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  });
+  let json = null;
+  try { json = await r.json(); } catch {}
+  return { status: r.status, body: json };
 }
 
 // Make the live check repeatable: clear transactional test data and restore seed stock.
@@ -188,6 +206,115 @@ await check('Aislamiento entre tenants (fruver-demo no ve datos de hierba-mala)'
   const sales = await fruver.api('/api/sales');
   assert.equal(sales.status, 200);
   assert.ok(!(sales.body?.items ?? []).some((s) => s.id === changeSaleId));
+});
+
+const superEmail = process.env.SUPERADMIN_EMAIL ?? 'superadmin@posant.demo';
+const superPassword = process.env.SUPERADMIN_PASSWORD ?? 'super123';
+const superAdmin = await login('', superEmail, superPassword, { expectTenant: false });
+const testSlug = `spec-0001-test-${Date.now()}`;
+
+await check('SUPERADMIN entra sin tenantSlug; ADMIN no puede entrar sin slug ni por slug como SUPERADMIN', async () => {
+  assert.equal(superAdmin.session.user.role, 'SUPERADMIN');
+  assert.equal(superAdmin.session.user.tenantId, null);
+  const tenantAdminWithoutSlug = await login('', 'admin@posant.demo', 'admin123', { expectTenant: false, allowDenied: true });
+  assert.notEqual(tenantAdminWithoutSlug.session.user?.role, 'SUPERADMIN');
+  const superWithSlug = await login('hierba-mala', superEmail, superPassword, { expectTenant: false, allowDenied: true });
+  assert.notEqual(superWithSlug.session.user?.role, 'SUPERADMIN', 'SUPERADMIN no debe autenticarse bajo un tenant');
+});
+
+await check('Plataforma: solo SUPERADMIN accede a /api/platform/tenants', async () => {
+  assert.equal((await apiAnonymous('/api/platform/tenants')).status, 401);
+  assert.equal((await admin.api('/api/platform/tenants')).status, 403);
+  assert.equal((await admin.api('/api/platform/tenants', { method: 'POST', body: { slug: 'hack' } })).status, 403);
+  const list = await superAdmin.api('/api/platform/tenants');
+  assert.equal(list.status, 200, JSON.stringify(list.body));
+  assert.ok(Array.isArray(list.body.items));
+});
+
+await check('SUPERADMIN crea tenant + branch + ADMIN en una transacción atómica', async () => {
+  const payload = {
+    slug: testSlug,
+    name: 'Empresa SPEC-0001',
+    type: 'FRUVER',
+    branchName: 'Sede Única',
+    adminEmail: `admin-${testSlug}@posant.demo`,
+    adminUsername: 'admin-spec',
+    adminPassword: 'clave-secreta-123',
+  };
+  const res = await superAdmin.api('/api/platform/tenants', { method: 'POST', body: payload });
+  assert.equal(res.status, 201, JSON.stringify(res.body));
+  const { tenant: created, branch, admin: createdAdmin } = res.body;
+  assert.equal(created.slug, testSlug);
+  assert.equal(created.createdById, superAdmin.session.user.id);
+  assert.equal(branch.tenantId, created.id);
+  assert.equal(createdAdmin.tenantId, created.id);
+  assert.equal(createdAdmin.defaultBranchId, branch.id);
+  assert.equal(createdAdmin.role, 'ADMIN');
+  assert.equal(createdAdmin.password, undefined);
+  const dbAdmin = await db.user.findUniqueOrThrow({ where: { id: createdAdmin.id } });
+  assert.equal(await bcrypt.compare('clave-secreta-123', dbAdmin.password), true);
+
+  const duplicate = await superAdmin.api('/api/platform/tenants', { method: 'POST', body: payload });
+  assert.equal(duplicate.status, 409, JSON.stringify(duplicate.body));
+
+  const newTenantAdmin = await login(testSlug, payload.adminEmail, payload.adminPassword);
+  assert.equal(newTenantAdmin.session.user.tenantId, created.id);
+  assert.equal((await newTenantAdmin.api('/api/platform/tenants')).status, 403);
+  await checkTenantCruds(newTenantAdmin, created.id, branch.id, testSlug);
+});
+
+async function checkTenantCruds(newAdmin, tenantId, branchId, slug) {
+  await check('ADMIN crea sucursal y usuario propios sin exponer password ni escalar roles', async () => {
+    const otherTenant = await db.tenant.findUniqueOrThrow({ where: { slug: 'fruver-demo' } });
+    const otherBranch = await db.branch.findFirstOrThrow({ where: { tenantId: otherTenant.id } });
+
+    const branchRes = await newAdmin.api('/api/branches', { method: 'POST', body: { name: 'Sede Norte' } });
+    assert.equal(branchRes.status, 201, JSON.stringify(branchRes.body));
+    assert.equal(branchRes.body.item.tenantId, tenantId);
+
+    const userRes = await newAdmin.api('/api/users', { method: 'POST', body: {
+      username: 'mesero-nuevo', email: 'mesero@spec.demo', password: 'clave123',
+      role: 'WORKER', defaultBranchId: branchRes.body.item.id,
+    } });
+    assert.equal(userRes.status, 201, JSON.stringify(userRes.body));
+    assert.equal(userRes.body.item.tenantId, tenantId);
+    assert.equal(userRes.body.item.password, undefined);
+    const dbUser = await db.user.findUniqueOrThrow({ where: { id: userRes.body.item.id } });
+    assert.equal(await bcrypt.compare('clave123', dbUser.password), true);
+
+    const escalation = await newAdmin.api('/api/users', { method: 'POST', body: {
+      username: 'super-hack', email: 'hack@spec.demo', password: 'clave123', role: 'SUPERADMIN',
+    } });
+    assert.ok([400, 403].includes(escalation.status), JSON.stringify(escalation.body));
+
+    const crossBranch = await newAdmin.api('/api/users', { method: 'POST', body: {
+      username: 'otro', email: 'otro@spec.demo', password: 'clave123', defaultBranchId: otherBranch.id,
+    } });
+    assert.equal(crossBranch.status, 400, JSON.stringify(crossBranch.body));
+
+    const crossTenant = await newAdmin.api('/api/users', { method: 'POST', body: {
+      username: 'foraneo', email: 'foraneo@spec.demo', password: 'clave123', tenantId: otherTenant.id,
+    } });
+    assert.equal(crossTenant.status, 400, JSON.stringify(crossTenant.body));
+
+    const worker = await login(slug, 'mesero@spec.demo', 'clave123');
+    assert.equal((await worker.api('/api/users')).status, 403);
+    assert.equal((await worker.api('/api/branches')).status, 403);
+
+    const admins = await newAdmin.api('/api/users');
+    const own = admins.body.items.find((u) => u.role === 'ADMIN');
+    const lastAdmin = await newAdmin.api(`/api/users/${own.id}`, { method: 'PATCH', body: { isActive: false } });
+    assert.equal(lastAdmin.status, 409, JSON.stringify(lastAdmin.body));
+  });
+}
+
+await check('Limpieza de tenant de prueba', async () => {
+  const created = await db.tenant.findUnique({ where: { slug: testSlug } });
+  if (created) {
+    await db.user.deleteMany({ where: { tenantId: created.id } });
+    await db.branch.deleteMany({ where: { tenantId: created.id } });
+    await db.tenant.delete({ where: { id: created.id } });
+  }
 });
 
 await db.$disconnect();

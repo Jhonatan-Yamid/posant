@@ -17,6 +17,8 @@ import {
   Settings,
   Gamepad2,
   Bell,
+  Users,
+  Building2,
   LogOut,
   ChevronRight,
 } from 'lucide-react';
@@ -25,7 +27,7 @@ import ThemeApplier from '@/ui/layout/ThemeApplier';
 
 const ICONS = {
   ShoppingBag, Wallet, Boxes, LayoutGrid, Package, Leaf, Truck, Receipt,
-  Tags, BarChart3, Settings, Gamepad2, Bell,
+  Tags, BarChart3, Settings, Gamepad2, Bell, Users, Building2,
 };
 
 export default function AppShell({ user, tenant, children }) {

@@ -1,4 +1,5 @@
-// Declarative RBAC matrix. Only 2 roles exist: ADMIN / WORKER.
+// Declarative RBAC matrix.
+// Tenant plane: ADMIN / WORKER. Platform plane: SUPERADMIN (no tenant).
 // Keys: `${resource}:${action}` -> allowed roles.
 export const PERMISSIONS = {
   'inventory:read': ['ADMIN', 'WORKER'],
@@ -49,6 +50,16 @@ export const PERMISSIONS = {
   'reports:read': ['ADMIN'],
   'settings:read': ['ADMIN', 'WORKER'],
   'settings:update': ['ADMIN'],
+
+  'users:read': ['ADMIN'],
+  'users:create': ['ADMIN'],
+  'users:update': ['ADMIN'],
+
+  'branches:read': ['ADMIN'],
+  'branches:create': ['ADMIN'],
+  'branches:update': ['ADMIN'],
+
+  'platform:manage': ['SUPERADMIN'],
 };
 
 export function can(role, permission) {
@@ -71,5 +82,7 @@ export const MORE_ITEMS = [
   { href: '/sales', label: 'Ventas del día', icon: 'Receipt', permission: 'sales:read' },
   { href: '/pricing', label: 'Borrador de precios', icon: 'Tags', permission: 'pricing:read' },
   { href: '/reports', label: 'Reportes', icon: 'BarChart3', permission: 'reports:read' },
+  { href: '/users', label: 'Usuarios', icon: 'Users', permission: 'users:read' },
+  { href: '/branches', label: 'Sucursales', icon: 'Building2', permission: 'branches:read' },
   { href: '/settings', label: 'Configuración', icon: 'Settings', permission: 'settings:read' },
 ];

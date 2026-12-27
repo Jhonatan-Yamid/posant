@@ -11,6 +11,7 @@ datasource db {
 enum Role {
   ADMIN
   WORKER
+  SUPERADMIN
 }
 
 enum BusinessType {
@@ -83,9 +84,11 @@ model Tenant {
   logoUrl         String?
   stockZeroPolicy StockZeroPolicy @default(BLOCK)
   capabilities    Json?
+  createdById     Int?
   createdAt       DateTime        @default(now())
   updatedAt       DateTime        @updatedAt
 
+  createdBy          User?                 @relation("TenantCreatedBy", fields: [createdById], references: [id])
   branches           Branch[]
   users              User[]
   products           Product[]
@@ -129,7 +132,7 @@ model Branch {
 
 model User {
   id              Int      @id @default(autoincrement())
-  tenantId        Int
+  tenantId        Int?
   defaultBranchId Int?
   email           String
   username        String
@@ -139,13 +142,14 @@ model User {
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
 
-  tenant         Tenant                @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  defaultBranch  Branch?               @relation(fields: [defaultBranchId], references: [id])
-  sales          Sale[]
-  cashSessions   CashRegisterSession[] @relation("OpenedByUser")
-  closedSessions CashRegisterSession[] @relation("ClosedByUser")
-  voidedSales    Sale[]                @relation("VoidedByUser")
-  movements      InventoryMovement[]
+  tenant          Tenant?               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  defaultBranch   Branch?               @relation(fields: [defaultBranchId], references: [id])
+  createdTenants  Tenant[]              @relation("TenantCreatedBy")
+  sales           Sale[]
+  cashSessions    CashRegisterSession[] @relation("OpenedByUser")
+  closedSessions  CashRegisterSession[] @relation("ClosedByUser")
+  voidedSales     Sale[]                @relation("VoidedByUser")
+  movements       InventoryMovement[]
 
   @@unique([tenantId, email])
   @@unique([tenantId, username])

@@ -1,9 +1,10 @@
-import { getContext, requireAuth } from '@/core/tenancy/context';
-import { withErrorHandling } from '@/core/errors';
+import { requireAuth } from '@/core/tenancy/context';
+import { forbidden, withErrorHandling } from '@/core/errors';
 import prisma from '@/infrastructure/db/prisma/client';
 
 export const GET = withErrorHandling(async () => {
   const ctx = await requireAuth();
+  if (ctx.role === 'SUPERADMIN') throw forbidden('El plano de plataforma no tiene contexto de empresa');
   const [tenant, branches, games] = await Promise.all([
     prisma.tenant.findUnique({
       where: { id: ctx.tenantId },

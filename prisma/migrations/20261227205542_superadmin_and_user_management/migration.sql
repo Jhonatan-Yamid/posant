@@ -1,0 +1,9 @@
+-- AlterTable
+ALTER TABLE `tenant` ADD COLUMN `createdById` INTEGER NULL;
+
+-- AlterTable
+ALTER TABLE `user` MODIFY `tenantId` INTEGER NULL,
+    MODIFY `role` ENUM('ADMIN', 'WORKER', 'SUPERADMIN') NOT NULL DEFAULT 'WORKER';
+
+-- AddForeignKey
+ALTER TABLE `Tenant` ADD CONSTRAINT `Tenant_createdById_fkey` FOREIGN KEY (`createdById`) REFERENCES `User`(`id`) ON DELETE SET NULL ON UPDATE CASCADE;

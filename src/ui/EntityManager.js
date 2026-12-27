@@ -53,7 +53,18 @@ export default function EntityManager({ entity, permissions, optionSets = {}, ex
         )
         .catch(() => {});
     }
-  }, [extraPanel?.enabled, optionSets.providerId]);
+    if (optionSets.defaultBranchId === 'dynamic') {
+      fetch('/api/branches?limit=200')
+        .then((r) => r.json())
+        .then((d) =>
+          setExtraOptions((prev) => ({
+            ...prev,
+            defaultBranchId: (d.items ?? []).map((b) => ({ value: b.id, label: b.name })),
+          }))
+        )
+        .catch(() => {});
+    }
+  }, [extraPanel?.enabled, optionSets.providerId, optionSets.defaultBranchId]);
 
   const handleSubmit = async (payload, initial) => {
     setSaving(true);
@@ -86,7 +97,7 @@ export default function EntityManager({ entity, permissions, optionSets = {}, ex
     load();
   };
 
-  const mergedOptions = { ...optionSets, ...extraOptions };
+  const mergedOptions = { ...entity.fieldOptions, ...optionSets, ...extraOptions };
 
   return (
     <>

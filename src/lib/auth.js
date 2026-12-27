@@ -14,20 +14,47 @@ export const authOptions = {
         tenantSlug: { label: 'Empresa', type: 'text' },
         identifier: { label: 'Correo o usuario', type: 'text' },
         password: { label: 'Contraseña', type: 'password' },
+        platformSecret: { label: 'Secreto de plataforma', type: 'password' },
       },
       async authorize(credentials) {
         const slug = String(credentials?.tenantSlug ?? '').trim().toLowerCase();
         const identifier = String(credentials?.identifier ?? '').trim().toLowerCase();
         const password = String(credentials?.password ?? '');
-        if (!slug || !identifier || !password) return null;
+        if (!identifier || !password) return null;
 
-        // Single tenant-scoped lookup; uniqueness enforced by @@unique([tenantId,email|username]).
+        // Platform plane: SUPERADMIN has no tenant and logs in without tenantSlug.
+        if (!slug) {
+          const secret = process.env.PLATFORM_PANEL_SECRET;
+          if (secret && String(credentials?.platformSecret ?? '') !== secret) return null;
+          const superUser = await prisma.user.findFirst({
+            where: {
+              tenantId: null,
+              role: 'SUPERADMIN',
+              isActive: true,
+              OR: [{ email: identifier }, { username: identifier }],
+            },
+          });
+          if (!superUser) return null;
+          if (!(await bcrypt.compare(password, superUser.password))) return null;
+          return {
+            id: String(superUser.id),
+            name: superUser.username,
+            email: superUser.email,
+            role: 'SUPERADMIN',
+            tenantId: null,
+            branchId: null,
+            platformSecretVerified: true,
+          };
+        }
+
+        // Tenant plane: SUPERADMIN is never allowed to enter via a tenant slug.
         const tenant = await prisma.tenant.findUnique({ where: { slug } });
         if (!tenant) return null;
 
         const user = await prisma.user.findFirst({
           where: {
             tenantId: tenant.id,
+            role: { in: ['ADMIN', 'WORKER'] },
             isActive: true,
             OR: [{ email: identifier }, { username: identifier }],
           },
@@ -59,6 +86,7 @@ export const authOptions = {
           stockZeroPolicy: tenant.stockZeroPolicy,
           capabilities: tenant.capabilities ?? {},
           defaultBranchId: branchId,
+          platformSecretVerified: false,
         };
       },
     }),
@@ -78,6 +106,7 @@ export const authOptions = {
           stockZeroPolicy: user.stockZeroPolicy,
           tenantCapabilities: user.capabilities,
           branchId: user.defaultBranchId,
+          platformSecretVerified: Boolean(user.platformSecretVerified),
         });
       }
       return token;
@@ -94,6 +123,7 @@ export const authOptions = {
         primaryColor: token.primaryColor,
         stockZeroPolicy: token.stockZeroPolicy,
         branchId: token.branchId,
+        platformSecretVerified: Boolean(token.platformSecretVerified),
         capabilities: CapabilityRegistry.resolve({
           type: token.tenantType,
           capabilities: token.tenantCapabilities,

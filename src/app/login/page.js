@@ -6,7 +6,7 @@ import { useRouter } from 'next/navigation';
 
 export default function LoginPage() {
   const router = useRouter();
-  const [form, setForm] = useState({ tenantSlug: '', identifier: '', password: '' });
+  const [form, setForm] = useState({ tenantSlug: '', identifier: '', password: '', platformSecret: '' });
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
@@ -15,12 +15,19 @@ export default function LoginPage() {
     setLoading(true);
     setError('');
     const res = await signIn('credentials', { ...form, redirect: false });
-    setLoading(false);
     if (res?.error) {
+      setLoading(false);
       setError('Credenciales o empresa inválidas');
       return;
     }
-    router.push('/pos');
+    const sessionRes = await fetch('/api/auth/session');
+    const session = await sessionRes.json();
+    setLoading(false);
+    if (session?.user?.role === 'SUPERADMIN') {
+      router.push('/platform');
+    } else {
+      router.push('/pos');
+    }
     router.refresh();
   };
 
@@ -36,14 +43,28 @@ export default function LoginPage() {
         </div>
 
         <form onSubmit={submit} className="space-y-4">
+          <div>
+            <label className="block text-xs font-semibold text-muted mb-1.5" htmlFor="login-slug">Empresa (slug)</label>
+            <input
+              id="login-slug"
+              type="text"
+              value={form.tenantSlug}
+              onChange={(e) => setForm((f) => ({ ...f, tenantSlug: e.target.value }))}
+              placeholder="ej. hierba-mala"
+              className="w-full rounded-2xl bg-surface2 border border-line px-4 py-3 text-sm outline-none"
+            />
+            {!form.tenantSlug.trim() && (
+              <p className="text-[11px] text-muted mt-1">Dejar vacío solo para ingreso de superadministrador.</p>
+            )}
+          </div>
           {[
-            ['tenantSlug', 'Empresa (slug)', 'ej. hierba-mala'],
             ['identifier', 'Correo o usuario', 'admin@empresa.com'],
             ['password', 'Contraseña', '••••••••'],
           ].map(([key, label, placeholder]) => (
             <div key={key}>
-              <label className="block text-xs font-semibold text-muted mb-1.5">{label}</label>
+              <label className="block text-xs font-semibold text-muted mb-1.5" htmlFor={`login-${key}`}>{label}</label>
               <input
+                id={`login-${key}`}
                 type={key === 'password' ? 'password' : 'text'}
                 value={form[key]}
                 onChange={(e) => setForm((f) => ({ ...f, [key]: e.target.value }))}
@@ -54,6 +75,21 @@ export default function LoginPage() {
               />
             </div>
           ))}
+          {!form.tenantSlug.trim() && (
+            <div>
+              <label className="block text-xs font-semibold text-muted mb-1.5" htmlFor="login-secret">
+                Secreto de plataforma (solo si está configurado)
+              </label>
+              <input
+                id="login-secret"
+                type="password"
+                value={form.platformSecret}
+                onChange={(e) => setForm((f) => ({ ...f, platformSecret: e.target.value }))}
+                placeholder="Opcional"
+                className="w-full rounded-2xl bg-surface2 border border-line px-4 py-3 text-sm outline-none"
+              />
+            </div>
+          )}
           {error && <p className="text-xs text-danger font-medium">{error}</p>}
           <button
             type="submit"
