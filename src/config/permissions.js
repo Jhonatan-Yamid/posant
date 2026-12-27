@@ -1,0 +1,75 @@
+// Declarative RBAC matrix. Only 2 roles exist: ADMIN / WORKER.
+// Keys: `${resource}:${action}` -> allowed roles.
+export const PERMISSIONS = {
+  'inventory:read': ['ADMIN', 'WORKER'],
+  'inventory:adjust': ['ADMIN', 'WORKER'],
+  'inventory:movements': ['ADMIN', 'WORKER'],
+
+  'sales:read': ['ADMIN', 'WORKER'],
+  'sales:create': ['ADMIN', 'WORKER'],
+  'sales:update': ['ADMIN', 'WORKER'],
+  'sales:pay': ['ADMIN', 'WORKER'],
+  'sales:print': ['ADMIN', 'WORKER'],
+  'sales:share': ['ADMIN', 'WORKER'],
+  'sales:totals': ['ADMIN'],
+  'sales:discount': ['ADMIN'],
+  'sales:delete': ['ADMIN'],
+  'sales:void': ['ADMIN'],
+
+  'products:read': ['ADMIN'],
+  'products:create': ['ADMIN'],
+  'products:update': ['ADMIN'],
+  'products:delete': ['ADMIN'],
+
+  'ingredients:read': ['ADMIN'],
+  'ingredients:create': ['ADMIN'],
+  'ingredients:update': ['ADMIN'],
+  'ingredients:delete': ['ADMIN'],
+
+  'providers:read': ['ADMIN'],
+  'providers:create': ['ADMIN'],
+  'providers:update': ['ADMIN'],
+  'providers:delete': ['ADMIN'],
+  'providers:movements': ['ADMIN'],
+
+  'games:read': ['ADMIN', 'WORKER'],
+  'games:create': ['ADMIN'],
+  'games:update': ['ADMIN'],
+  'games:delete': ['ADMIN'],
+
+  'pricing:read': ['ADMIN'],
+  'pricing:create': ['ADMIN'],
+  'pricing:update': ['ADMIN'],
+  'pricing:publish': ['ADMIN'],
+
+  'cash:read': ['ADMIN'],
+  'cash:open': ['ADMIN', 'WORKER'],
+  'cash:close': ['ADMIN'],
+
+  'reports:read': ['ADMIN'],
+  'settings:read': ['ADMIN', 'WORKER'],
+  'settings:update': ['ADMIN'],
+};
+
+export function can(role, permission) {
+  const allowed = PERMISSIONS[permission];
+  if (!allowed) return false;
+  return allowed.includes(role);
+}
+
+export const NAV_ITEMS = [
+  { href: '/pos', label: 'Ventas', icon: 'ShoppingBag', permission: 'sales:create', tab: true },
+  { href: '/cash', label: 'Caja', icon: 'Wallet', permission: 'cash:read', tab: true },
+  { href: '/inventory', label: 'Inventario', icon: 'Boxes', permission: 'inventory:read', tab: true },
+  { href: '/more', label: 'Más', icon: 'LayoutGrid', permission: 'settings:read', tab: true },
+];
+
+export const MORE_ITEMS = [
+  { href: '/products', label: 'Productos', icon: 'Package', permission: 'products:read' },
+  { href: '/ingredients', label: 'Ingredientes', icon: 'Leaf', permission: 'ingredients:read' },
+  { href: '/providers', label: 'Proveedores', icon: 'Truck', permission: 'providers:read' },
+  { href: '/sales', label: 'Ventas del día', icon: 'Receipt', permission: 'sales:read' },
+  { href: '/pricing', label: 'Borrador de precios', icon: 'Tags', permission: 'pricing:read' },
+  { href: '/reports', label: 'Reportes', icon: 'BarChart3', permission: 'reports:read' },
+  { href: '/settings', label: 'Configuración', icon: 'Settings', permission: 'settings:read' },
+];

@@ -1,0 +1,196 @@
+// Live end-to-end acceptance checks against a running POSANT server + MariaDB.
+// Usage: node tests/integration.mjs  (requires npm run start on :3000 and seeded DB)
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+require('dotenv').config();
+const { PrismaClient } = require('@prisma/client');
+
+const BASE = process.env.POSANT_BASE_URL ?? 'http://127.0.0.1:3000';
+const db = new PrismaClient();
+const results = [];
+
+async function check(name, fn) {
+  try {
+    await fn();
+    results.push([name, 'OK']);
+    console.log(`✔ ${name}`);
+  } catch (error) {
+    results.push([name, `FAIL: ${error.message}`]);
+    console.error(`✖ ${name}\n  ${error.message}`);
+  }
+}
+
+async function login(tenantSlug, identifier, password) {
+  const jar = new Map();
+  const storeCookies = (res) => {
+    for (const c of res.headers.getSetCookie?.() ?? []) {
+      const [pair] = c.split(';');
+      const idx = pair.indexOf('=');
+      if (idx > 0) jar.set(pair.slice(0, idx), pair.slice(idx + 1));
+    }
+  };
+  const cookieHeader = () => [...jar].map(([k, v]) => `${k}=${v}`).join('; ');
+
+  const csrfRes = await fetch(`${BASE}/api/auth/csrf`);
+  storeCookies(csrfRes);
+  const { csrfToken } = await csrfRes.json();
+  const body = new URLSearchParams({
+    csrfToken, tenantSlug, identifier, password, json: 'true', callbackUrl: `${BASE}/pos`,
+  });
+  const res = await fetch(`${BASE}/api/auth/callback/credentials`, {
+    method: 'POST',
+    redirect: 'manual',
+    headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: cookieHeader() },
+    body,
+  });
+  storeCookies(res);
+  const sessionRes = await fetch(`${BASE}/api/auth/session`, { headers: { cookie: cookieHeader() } });
+  const session = await sessionRes.json();
+  assert.ok(session?.user?.tenantId, `Login failed for ${tenantSlug}/${identifier}: ${JSON.stringify(session)}`);
+  return {
+    session,
+    async api(path, { method = 'GET', body } = {}) {
+      const r = await fetch(`${BASE}${path}`, {
+        method,
+        headers: { ...(body ? { 'content-type': 'application/json' } : {}), cookie: cookieHeader() },
+        ...(body ? { body: JSON.stringify(body) } : {}),
+      });
+      let json = null;
+      try { json = await r.json(); } catch {}
+      return { status: r.status, body: json };
+    },
+  };
+}
+
+// Make the live check repeatable: clear transactional test data and restore seed stock.
+await db.salePayment.deleteMany();
+await db.saleProductAddition.deleteMany();
+await db.saleProduct.deleteMany();
+await db.inventoryMovement.deleteMany();
+await db.sale.deleteMany();
+await db.ingredient.updateMany({ where: { name: 'Pan brioche' }, data: { stock: 40 } });
+await db.ingredient.updateMany({ where: { name: 'Carne de res' }, data: { stock: 30 } });
+await db.ingredient.updateMany({ where: { name: 'Queso cheddar' }, data: { stock: 35 } });
+await db.product.updateMany({ where: { name: 'Cerveza Nacional' }, data: { stock: 24 } });
+
+const tenant = await db.tenant.findUniqueOrThrow({ where: { slug: 'hierba-mala' } });
+const pan = await db.ingredient.findFirstOrThrow({ where: { tenantId: tenant.id, name: 'Pan brioche' } });
+const burger = await db.product.findFirstOrThrow({ where: { tenantId: tenant.id, name: 'Hamburguesa Clásica' } });
+const beer = await db.product.findFirstOrThrow({ where: { tenantId: tenant.id, name: 'Cerveza Nacional' } });
+
+const worker = await login('hierba-mala', 'worker@posant.demo', 'worker123');
+const admin = await login('hierba-mala', 'admin@posant.demo', 'admin123');
+
+await check('WORKER POST /api/products → 403', async () => {
+  const res = await worker.api('/api/products', { method: 'POST', body: {
+    name: 'Producto prohibido', price: 1000, stock: 1,
+  } });
+  assert.equal(res.status, 403, JSON.stringify(res.body));
+});
+
+await check('WORKER descuento en venta → 403', async () => {
+  const res = await worker.api('/api/sales', { method: 'POST', body: {
+    items: [{ productId: beer.id, quantity: 1 }], discountPercent: 10, payNow: true,
+  } });
+  assert.equal(res.status, 403, JSON.stringify(res.body));
+});
+
+await check('WORKER anular venta → 403', async () => {
+  const res = await worker.api('/api/sales/1', { method: 'DELETE', body: { reason: 'test' } });
+  assert.equal(res.status, 403, JSON.stringify(res.body));
+});
+
+await check('Receta hamburguesa x2 revierte todo si falta pan (BLOCK)', async () => {
+  const beforeSales = await db.sale.count({ where: { tenantId: tenant.id } });
+  await db.ingredient.update({ where: { id: pan.id }, data: { stock: 1 } });
+  try {
+    const res = await admin.api('/api/sales', { method: 'POST', body: {
+      items: [{ productId: burger.id, quantity: 2 }], payNow: true, paymentType: 'CASH',
+    } });
+    assert.equal(res.status, 409, JSON.stringify(res.body));
+    assert.match(res.body?.error?.message ?? '', /Pan brioche/);
+    assert.equal((await db.ingredient.findUniqueOrThrow({ where: { id: pan.id } })).stock, 1);
+    assert.equal(await db.sale.count({ where: { tenantId: tenant.id } }), beforeSales);
+  } finally {
+    await db.ingredient.update({ where: { id: pan.id }, data: { stock: 40 } });
+  }
+});
+
+await check('Cerveza sin receta descuenta 2 unidades de Product.stock', async () => {
+  const before = beer.stock;
+  const res = await admin.api('/api/sales', { method: 'POST', body: {
+    items: [{ productId: beer.id, quantity: 2 }], payNow: true, paymentType: 'CASH', cashReceived: 20000,
+  } });
+  assert.equal(res.status, 201, JSON.stringify(res.body));
+  assert.equal(res.body.sale.changeAmount, 7000);
+  const after = await db.product.findUniqueOrThrow({ where: { id: beer.id } });
+  assert.equal(after.stock, before - 2);
+  const movement = await db.inventoryMovement.findFirstOrThrow({
+    where: { tenantId: tenant.id, saleId: res.body.sale.id, targetType: 'PRODUCT', productId: beer.id },
+  });
+  assert.equal(movement.delta, -2);
+  assert.equal(movement.type, 'SALE_DEDUCTION');
+});
+
+let changeSaleId;
+let beforeIngredients;
+await check('$50.000 efectivo sobre $38.500 → changeAmount = 11500', async () => {
+  const before = await db.ingredient.findMany({ where: { tenantId: tenant.id } });
+  beforeIngredients = before;
+  const res = await admin.api('/api/sales', { method: 'POST', body: {
+    items: [{ productId: burger.id, quantity: 2, additions: [{ name: 'Extra queso', price: 750 }] }],
+    payNow: true, paymentType: 'CASH', cashReceived: 50000,
+  } });
+  assert.equal(res.status, 201, JSON.stringify(res.body));
+  assert.equal(res.body.sale.subtotal, 38500);
+  assert.equal(res.body.sale.totalAmount, 38500);
+  assert.equal(res.body.sale.cashReceived, 50000);
+  assert.equal(res.body.sale.changeAmount, 11500);
+  assert.equal(res.body.sale.products[0].unitPrice, 18500);
+  changeSaleId = res.body.sale.id;
+
+  const after = await db.ingredient.findMany({ where: { tenantId: tenant.id } });
+  const beforeMap = new Map(before.map((i) => [i.id, i.stock]));
+  for (const i of after) {
+    const diff = beforeMap.get(i.id) - i.stock;
+    assert.ok(diff >= 0, `Stock de ${i.name} aumentó inesperadamente`);
+  }
+  assert.equal(beforeMap.get(pan.id) - after.find((i) => i.id === pan.id).stock, 4);
+});
+
+await check('Anulación ADMIN repone stock con SALE_REVERSAL / VOID_SALE:<id>', async () => {
+  assert.ok(changeSaleId, 'La venta de $38.500 debe existir');
+  const before = beforeIngredients;
+  const res = await admin.api(`/api/sales/${changeSaleId}`, { method: 'DELETE', body: { reason: 'Prueba de anulación' } });
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  assert.equal(res.body.item.status, 'VOIDED');
+
+  const after = await db.ingredient.findMany({ where: { tenantId: tenant.id } });
+  const beforeMap = new Map(before.map((i) => [i.id, i.stock]));
+  for (const i of after) assert.equal(i.stock, beforeMap.get(i.id), `Stock de ${i.name} no repuesto`);
+
+  const movement = await db.inventoryMovement.findFirst({
+    where: { tenantId: tenant.id, saleId: changeSaleId, type: 'SALE_REVERSAL' },
+  });
+  assert.ok(movement, 'Falta movimiento SALE_REVERSAL');
+  assert.equal(movement.reference, `VOID_SALE:${changeSaleId}`);
+});
+
+await check('Aislamiento entre tenants (fruver-demo no ve datos de hierba-mala)', async () => {
+  const fruver = await login('fruver-demo', 'admin@posant.demo', 'fruver123');
+  assert.notEqual(fruver.session.user.tenantId, tenant.id);
+  const products = await fruver.api('/api/products');
+  assert.equal(products.status, 200, JSON.stringify(products.body));
+  const items = products.body?.items ?? [];
+  assert.ok(!items.some((p) => p.name === 'Hamburguesa Clásica'));
+  const sales = await fruver.api('/api/sales');
+  assert.equal(sales.status, 200);
+  assert.ok(!(sales.body?.items ?? []).some((s) => s.id === changeSaleId));
+});
+
+await db.$disconnect();
+const failed = results.filter(([, status]) => status !== 'OK');
+console.log(`\n${results.length - failed.length}/${results.length} verificaciones exitosas`);
+if (failed.length) process.exitCode = 1;

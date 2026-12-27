@@ -1,0 +1,503 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider          = "mysql"
+  url               = env("DATABASE_URL")
+  shadowDatabaseUrl = env("SHADOW_DATABASE_URL")
+}
+
+enum Role {
+  ADMIN
+  WORKER
+}
+
+enum BusinessType {
+  RESTAURANT
+  FRUVER
+  HYBRID
+}
+
+enum ThemeMode {
+  LIGHT
+  DARK
+}
+
+enum OrderType {
+  DINE_IN
+  TAKEAWAY
+  DELIVERY
+}
+
+enum PaymentMethod {
+  CASH
+  TRANSFER
+  CARD
+  MIXED
+}
+
+enum SaleStatus {
+  OPEN
+  PAID
+  VOIDED
+}
+
+enum MovementType {
+  INVOICE
+  PAYMENT
+}
+
+enum StockMovementType {
+  SALE_DEDUCTION
+  SALE_REVERSAL
+  PURCHASE_IN
+  ADJUSTMENT
+  WASTE
+  RETURN
+}
+
+enum StockZeroPolicy {
+  BLOCK
+  CLAMP_ZERO
+}
+
+enum PriceDraftStatus {
+  DRAFT
+  PUBLISHED
+  CANCELLED
+}
+
+model Tenant {
+  id              Int             @id @default(autoincrement())
+  name            String
+  slug            String          @unique
+  type            BusinessType    @default(HYBRID)
+  nit             String?
+  address         String?
+  phone           String?
+  taxPercentage   Float           @default(0)
+  themeMode       ThemeMode       @default(LIGHT)
+  primaryColor    String          @default("#FEDB71")
+  secondaryColor  String?
+  logoUrl         String?
+  stockZeroPolicy StockZeroPolicy @default(BLOCK)
+  capabilities    Json?
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  branches           Branch[]
+  users              User[]
+  products           Product[]
+  ingredients        Ingredient[]
+  providers          Provider[]
+  providerProducts   ProviderProduct[]
+  providerMovements  ProviderMovement[]
+  games              Game[]
+  sales              Sale[]
+  salePayments       SalePayment[]
+  saleProducts       SaleProduct[]
+  saleAdditions      SaleProductAddition[]
+  cashSessions       CashRegisterSession[]
+  alerts             Alert[]
+  inventoryMovements InventoryMovement[]
+  subscriptions      Subscription[]
+  priceDraftBatches  PriceDraftBatch[]
+  priceDrafts        ProductPriceDraft[]
+  priceHistories     PriceHistory[]
+}
+
+model Branch {
+  id         Int      @id @default(autoincrement())
+  tenantId   Int
+  name       String
+  address    String?
+  phone      String?
+  printerApi String?
+  isActive   Boolean  @default(true)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  tenant       Tenant                @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  users        User[]
+  sales        Sale[]
+  cashSessions CashRegisterSession[]
+  movements    InventoryMovement[]
+
+  @@index([tenantId])
+}
+
+model User {
+  id              Int      @id @default(autoincrement())
+  tenantId        Int
+  defaultBranchId Int?
+  email           String
+  username        String
+  password        String
+  role            Role     @default(WORKER)
+  isActive        Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  tenant         Tenant                @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  defaultBranch  Branch?               @relation(fields: [defaultBranchId], references: [id])
+  sales          Sale[]
+  cashSessions   CashRegisterSession[] @relation("OpenedByUser")
+  closedSessions CashRegisterSession[] @relation("ClosedByUser")
+  voidedSales    Sale[]                @relation("VoidedByUser")
+  movements      InventoryMovement[]
+
+  @@unique([tenantId, email])
+  @@unique([tenantId, username])
+  @@index([tenantId])
+  @@index([defaultBranchId])
+}
+
+model Game {
+  id       Int    @id @default(autoincrement())
+  tenantId Int
+  name     String
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  sales  Sale[]
+
+  @@unique([tenantId, name])
+  @@index([tenantId])
+}
+
+model Provider {
+  id            Int      @id @default(autoincrement())
+  tenantId      Int
+  name          String
+  description   String?
+  accountNumber String   @default("")
+  phone         String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  tenant      Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  ingredients Ingredient[]
+  products    ProviderProduct[]
+  movements   ProviderMovement[]
+
+  @@index([tenantId])
+}
+
+model ProviderProduct {
+  id         Int   @id @default(autoincrement())
+  tenantId   Int
+  providerId Int
+  productId  Int
+  lastPrice  Float @default(0)
+
+  tenant   Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  provider Provider @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  product  Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([providerId, productId])
+  @@index([tenantId])
+}
+
+model ProviderMovement {
+  id          Int          @id @default(autoincrement())
+  tenantId    Int
+  providerId  Int
+  type        MovementType
+  amount      Float
+  description String?
+  imageUrl    String?
+  createdAt   DateTime     @default(now())
+
+  tenant   Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  provider Provider @relation(fields: [providerId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, providerId])
+}
+
+model Ingredient {
+  id          Int      @id @default(autoincrement())
+  tenantId    Int
+  providerId  Int?
+  name        String
+  description String?
+  price       Float    @default(0)
+  stock       Float    @default(0)
+  minStock    Float    @default(0)
+  typeUnity   String   @default("und")
+  origin      String   @default("Desconocido")
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  tenant   Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  provider Provider?           @relation(fields: [providerId], references: [id])
+  products ProductIngredient[]
+
+  @@index([tenantId])
+  @@index([providerId])
+}
+
+model Product {
+  id          Int      @id @default(autoincrement())
+  tenantId    Int
+  name        String
+  description String?  @db.Text
+  price       Float
+  rappiPrice  Float?
+  stock       Float    @default(0)
+  minStock    Float    @default(0)
+  typeUnity   String?
+  barcode     String?
+  category    String   @default("Desconocida")
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  tenant       Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  ingredients  ProductIngredient[]
+  providers    ProviderProduct[]
+  sales        SaleProduct[]
+  priceDrafts  ProductPriceDraft[]
+  priceHistory PriceHistory[]
+
+  @@index([tenantId, category])
+  @@index([tenantId, barcode])
+  @@index([tenantId, name])
+}
+
+model ProductIngredient {
+  tenantId     Int
+  productId    Int
+  ingredientId Int
+  quantity     Float
+  createdAt    DateTime @default(now())
+
+  product    Product    @relation(fields: [productId], references: [id], onDelete: Cascade)
+  ingredient Ingredient @relation(fields: [ingredientId], references: [id], onDelete: Restrict)
+
+  @@id([productId, ingredientId])
+  @@index([tenantId])
+  @@index([ingredientId])
+}
+
+model PriceDraftBatch {
+  id            Int              @id @default(autoincrement())
+  tenantId      Int
+  name          String
+  status        PriceDraftStatus @default(DRAFT)
+  notes         String?
+  createdById   Int?
+  publishedById Int?
+  publishedAt   DateTime?
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+
+  tenant Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  items  ProductPriceDraft[]
+
+  @@index([tenantId, status])
+}
+
+model ProductPriceDraft {
+  id              Int      @id @default(autoincrement())
+  tenantId        Int
+  batchId         Int
+  productId       Int
+  currentPrice    Float
+  draftPrice      Float
+  draftRappiPrice Float?
+  notes           String?
+  isSelected      Boolean  @default(true)
+  updatedAt       DateTime @updatedAt
+
+  tenant  Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  batch   PriceDraftBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  product Product         @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([batchId, productId])
+  @@index([tenantId, batchId])
+}
+
+model PriceHistory {
+  id          Int      @id @default(autoincrement())
+  tenantId    Int
+  productId   Int
+  batchId     Int?
+  oldPrice    Float
+  newPrice    Float
+  oldRappi    Float?
+  newRappi    Float?
+  changedById Int?
+  changedAt   DateTime @default(now())
+
+  tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, productId, changedAt])
+}
+
+model InventoryMovement {
+  id           Int               @id @default(autoincrement())
+  tenantId     Int
+  branchId     Int
+  type         StockMovementType
+  targetType   String
+  productId    Int?
+  ingredientId Int?
+  saleId       Int?
+  createdById  Int?
+  delta        Float
+  stockAfter   Float
+  reference    String?
+  createdAt    DateTime          @default(now())
+
+  tenant    Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch    Branch @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  createdBy User?  @relation(fields: [createdById], references: [id])
+  sale      Sale?  @relation(fields: [saleId], references: [id])
+
+  @@index([tenantId, branchId, createdAt])
+  @@index([tenantId, reference])
+}
+
+model CashRegisterSession {
+  id             Int       @id @default(autoincrement())
+  tenantId       Int
+  branchId       Int
+  openedById     Int
+  closedById     Int?
+  openedAt       DateTime  @default(now())
+  closedAt       DateTime?
+  openingCash    Float     @default(0)
+  expectedCash   Float?
+  expectedCard   Float?
+  expectedTrans  Float?
+  declaredCash   Float?
+  declaredCard   Float?
+  declaredTrans  Float?
+  differenceCash Float?
+  notes          String?
+
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch   Branch @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  openedBy User   @relation("OpenedByUser", fields: [openedById], references: [id])
+  closedBy User?  @relation("ClosedByUser", fields: [closedById], references: [id])
+  sales    Sale[]
+
+  @@index([tenantId, branchId, openedAt])
+}
+
+model Sale {
+  id                 Int           @id @default(autoincrement())
+  tenantId           Int
+  branchId           Int
+  cashSessionId      Int?
+  userId             Int?
+  gameId             Int?
+  status             SaleStatus    @default(OPEN)
+  orderType          OrderType     @default(DINE_IN)
+  table              String        @default("")
+  deliveryAddress    String?
+  generalObservation String?
+  subtotal           Float         @default(0)
+  discountPercent    Float         @default(0)
+  totalAmount        Float         @default(0)
+  paymentType        PaymentMethod @default(CASH)
+  cashReceived       Float?
+  changeAmount       Float?        @default(0)
+  stockReversed      Boolean       @default(false)
+  voidedAt           DateTime?
+  voidedById         Int?
+  voidReason         String?
+  createdAt          DateTime      @default(now())
+  updatedAt          DateTime      @updatedAt
+
+  tenant      Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch      Branch               @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  cashSession CashRegisterSession? @relation(fields: [cashSessionId], references: [id])
+  user        User?                @relation(fields: [userId], references: [id])
+  voidedBy    User?                @relation("VoidedByUser", fields: [voidedById], references: [id])
+  game        Game?                @relation(fields: [gameId], references: [id])
+  products    SaleProduct[]
+  payments    SalePayment[]
+  movements   InventoryMovement[]
+
+  @@index([tenantId, branchId, createdAt])
+  @@index([tenantId, branchId, status])
+  @@index([cashSessionId])
+}
+
+model SalePayment {
+  id        Int           @id @default(autoincrement())
+  tenantId  Int
+  saleId    Int
+  method    PaymentMethod
+  amount    Float
+  reference String?
+  createdAt DateTime      @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  sale   Sale   @relation(fields: [saleId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, saleId])
+}
+
+model SaleProduct {
+  id          String  @id @default(cuid())
+  tenantId    Int
+  saleId      Int
+  productId   Int
+  quantity    Float
+  unitPrice   Float
+  observation String?
+
+  tenant    Tenant                @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  sale      Sale                  @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  product   Product               @relation(fields: [productId], references: [id])
+  additions SaleProductAddition[]
+
+  @@index([tenantId, saleId])
+  @@index([productId])
+}
+
+model SaleProductAddition {
+  id            Int    @id @default(autoincrement())
+  tenantId      Int
+  saleProductId String
+  name          String
+  price         Float
+  additionId    Int?
+
+  tenant      Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  saleProduct SaleProduct @relation(fields: [saleProductId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, saleProductId])
+}
+
+model Alert {
+  id           Int      @id @default(autoincrement())
+  tenantId     Int
+  title        String
+  description  String
+  alertTime    DateTime
+  repeatDay    Int?
+  repeatWeekly Boolean  @default(false)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+}
+
+model Subscription {
+  id             Int       @id @default(autoincrement())
+  tenantId       Int
+  endpoint       String
+  expirationTime DateTime?
+  keys           String    @db.LongText
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, endpoint])
+  @@index([tenantId])
+}

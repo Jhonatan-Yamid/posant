@@ -1,0 +1,253 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import { can, PERMISSIONS } from '@/config/permissions';
+import CapabilityRegistry from '@/modules/registry/capability-registry';
+import { getInventoryStrategy } from '@/modules/strategies/inventory';
+import { applyStockChanges } from '@/core/inventory/stock-policy';
+import { calculateChange, calculateSaleTotals, splitPayments } from '@/core/sales/pricing';
+import { formatTicket, buildWhatsAppLink } from '@/infrastructure/printers/thermal';
+import { enforceTenantScope, runWithTenant } from '@/infrastructure/db/prisma/tenant-guard';
+
+const ctx = {
+  tenantId: 1,
+  branchId: 1,
+  userId: 7,
+  role: 'ADMIN',
+  stockZeroPolicy: 'BLOCK',
+};
+
+// 1. RBAC: WORKER bloqueado en catálogo/reportes/config/anulación/descuentos
+test('RBAC: WORKER solo inventario + ventas/impresión/compartir', () => {
+  assert.equal(can('WORKER', 'products:create'), false);
+  assert.equal(can('WORKER', 'ingredients:create'), false);
+  assert.equal(can('WORKER', 'providers:read'), false);
+  assert.equal(can('WORKER', 'reports:read'), false);
+  assert.equal(can('WORKER', 'settings:update'), false);
+  assert.equal(can('WORKER', 'sales:void'), false);
+  assert.equal(can('WORKER', 'sales:delete'), false);
+  assert.equal(can('WORKER', 'sales:totals'), false);
+  assert.equal(can('WORKER', 'sales:discount'), false);
+  assert.equal(can('WORKER', 'cash:close'), false);
+
+  for (const permission of ['inventory:read', 'inventory:adjust', 'sales:create', 'sales:update', 'sales:pay', 'sales:print', 'sales:share']) {
+    assert.equal(can('WORKER', permission), true, permission);
+  }
+  for (const permission of Object.keys(PERMISSIONS)) {
+    assert.equal(can('ADMIN', permission), true, permission);
+  }
+});
+
+// 2. CapabilityRegistry: único punto de resolución por perfil + overrides
+test('CapabilityRegistry resuelve perfiles y permite overrides', () => {
+  assert.equal(CapabilityRegistry.resolve({ type: 'RESTAURANT' }).inventoryMode, 'RECIPE_FIRST_ELSE_DIRECT');
+  assert.equal(CapabilityRegistry.resolve({ type: 'FRUVER' }).inventoryMode, 'DIRECT_ONLY');
+  assert.equal(CapabilityRegistry.resolve({ type: 'FRUVER' }).usesTables, false);
+  const overridden = CapabilityRegistry.resolve({ type: 'FRUVER', capabilities: { usesTables: true } });
+  assert.equal(overridden.usesTables, true);
+  assert.equal(overridden.inventoryMode, 'DIRECT_ONLY');
+});
+
+// 3. Aceptación: $50.000 efectivo sobre $38.500 -> cambio 11.500
+test('Cobro en efectivo calcula cambio exacto', () => {
+  assert.equal(calculateChange(38500, 50000, 'CASH'), 11500);
+  assert.equal(calculateChange(38500, 38500, 'CASH'), 0);
+  assert.equal(calculateChange(38500, 20000, 'CASH'), 0);
+  assert.equal(calculateChange(38500, 50000, 'TRANSFER'), 0);
+});
+
+test('Totales incluyen adiciones y descuento; pagos mixtos validan suma', () => {
+  const totals = calculateSaleTotals(
+    [{ unitPrice: 18500, quantity: 2, additions: [{ price: 2000 }, { price: 1500 }] }],
+    { discountPercent: 10 }
+  );
+  assert.equal(totals.subtotal, 44000);
+  assert.equal(totals.discountAmount, 4400);
+  assert.equal(totals.totalAmount, 39600);
+  assert.deepEqual(splitPayments(39600, 'CASH'), [{ method: 'CASH', amount: 39600, reference: null }]);
+  assert.throws(() => splitPayments(39600, 'MIXED'), /desglose/);
+  assert.throws(() => splitPayments(39600, 'MIXED', [{ method: 'CASH', amount: 10000 }]), /no coincide/);
+});
+
+// 4. Estrategias de inventario: receta primero, si no directo; DIRECT_ONLY siempre directo
+test('Inventario: receta primero si existe, si no stock directo', () => {
+  const products = [
+    {
+      productId: 10, quantity: 2,
+      product: {
+        id: 10, name: 'Hamburguesa', stock: 5, typeUnity: 'und',
+        ingredients: [
+          { ingredientId: 1, quantity: 2, ingredient: { name: 'Pan', typeUnity: 'und', stock: 10 } },
+          { ingredientId: 2, quantity: 1, ingredient: { name: 'Carne', typeUnity: 'und', stock: 2 } },
+        ],
+      },
+    },
+    {
+      productId: 11, quantity: 3,
+      product: { id: 11, name: 'Cerveza', stock: 10, typeUnity: 'und', ingredients: [] },
+    },
+  ];
+  const { requirements, usesRecipe } = getInventoryStrategy('RECIPE_FIRST_ELSE_DIRECT')({ products });
+  assert.equal(usesRecipe, true);
+  assert.equal(requirements.length, 3);
+  assert.deepEqual(
+    requirements.map((r) => [r.targetType, r.required, r.available]),
+    [['INGREDIENT', 4, 10], ['INGREDIENT', 2, 2], ['PRODUCT', 3, 10]]
+  );
+
+  const direct = getInventoryStrategy('DIRECT_ONLY')({ products });
+  assert.equal(direct.usesRecipe, false);
+  assert.deepEqual(direct.requirements.map((r) => [r.targetType, r.required]), [['PRODUCT', 2], ['PRODUCT', 3]]);
+});
+
+// Helper: transacción simulada con rollback real ante excepción
+function mockTransaction(initialState) {
+  const state = structuredClone(initialState);
+  const movements = [];
+  const tx = {
+    ingredient: {
+      updateMany: async ({ where, data }) => {
+        const row = state.ingredients.find((i) => i.id === where.id && i.tenantId === where.tenantId);
+        if (!row || (where.stock?.gte != null && row.stock < where.stock.gte)) return { count: 0 };
+        const stock = data.stock ?? data;
+        row.stock = stock.decrement != null ? row.stock - stock.decrement : row.stock + (stock.increment ?? 0);
+        return { count: 1 };
+      },
+    },
+    product: {
+      updateMany: async ({ where, data }) => {
+        const row = state.products.find((p) => p.id === where.id && p.tenantId === where.tenantId);
+        if (!row || (where.stock?.gte != null && row.stock < where.stock.gte)) return { count: 0 };
+        const stock = data.stock ?? data;
+        row.stock = stock.decrement != null ? row.stock - stock.decrement : row.stock + (stock.increment ?? 0);
+        return { count: 1 };
+      },
+    },
+    inventoryMovement: {
+      create: async ({ data }) => {
+        const movement = { id: movements.length + 1, ...data };
+        movements.push(movement);
+        return movement;
+      },
+    },
+  };
+  return {
+    tx,
+    state,
+    movements,
+    async run(fn) {
+      const snapshot = structuredClone(state);
+      try {
+        return await fn(tx);
+      } catch (error) {
+        Object.assign(state, snapshot);
+        movements.length = 0;
+        throw error;
+      }
+    },
+  };
+}
+
+// 5. Aceptación: receta de hamburguesa x2 revierte todo si falta un ingrediente (BLOCK)
+test('BLOCK revierte la transacción completa si falta stock de receta', async () => {
+  const db = mockTransaction({
+    ingredients: [
+      { id: 1, tenantId: 1, name: 'Pan', stock: 10 },
+      { id: 2, tenantId: 1, name: 'Carne', stock: 1 },
+    ],
+    products: [],
+  });
+  const requirements = [
+    { targetType: 'INGREDIENT', ingredientId: 1, name: 'Pan', unit: 'und', required: 4, available: 10 },
+    { targetType: 'INGREDIENT', ingredientId: 2, name: 'Carne', unit: 'und', required: 2, available: 1 },
+  ];
+
+  await assert.rejects(
+    () => db.run(() => applyStockChanges(db.tx, ctx, requirements, {
+      policy: 'BLOCK', reference: 'SALE:99', saleId: 99,
+    })),
+    (err) => err.status === 409 && /Carne/.test(err.message)
+  );
+
+  assert.equal(db.state.ingredients[0].stock, 10, 'El pan descontado debe revertirse');
+  assert.equal(db.state.ingredients[1].stock, 1);
+  assert.equal(db.movements.length, 0, 'No debe quedar movimiento huérfano');
+});
+
+test('CLAMP_ZERO descuenta hasta 0 y emite alerta explícita', async () => {
+  const db = mockTransaction({
+    ingredients: [{ id: 2, tenantId: 1, name: 'Carne', stock: 1 }],
+    products: [],
+  });
+  const result = await db.run(() => applyStockChanges(db.tx, { ...ctx, stockZeroPolicy: 'CLAMP_ZERO' }, [
+    { targetType: 'INGREDIENT', ingredientId: 2, name: 'Carne', unit: 'und', required: 2, available: 1 },
+  ], { policy: 'CLAMP_ZERO', reference: 'SALE:100', saleId: 100 }));
+
+  assert.equal(db.state.ingredients[0].stock, 0);
+  assert.equal(result.warnings.length, 1);
+  assert.match(result.warnings[0], /tope en 0/);
+  assert.equal(result.movements[0].delta, -1);
+});
+
+// 6. Anulación: repone con auditoría SALE_REVERSAL / VOID_SALE:<id>
+test('Anulación repone stock con movimiento SALE_REVERSAL trazable', async () => {
+  const db = mockTransaction({
+    ingredients: [{ id: 2, tenantId: 1, name: 'Carne', stock: 3 }],
+    products: [],
+  });
+  const result = await db.run(() => applyStockChanges(db.tx, ctx, [
+    { targetType: 'INGREDIENT', ingredientId: 2, name: 'Carne', unit: 'und', required: 2, available: 3 },
+  ], { direction: 'REVERSE', reference: 'VOID_SALE:55', saleId: 55 }));
+
+  assert.equal(db.state.ingredients[0].stock, 5);
+  assert.equal(result.movements[0].type, 'SALE_REVERSAL');
+  assert.equal(result.movements[0].reference, 'VOID_SALE:55');
+  assert.equal(result.movements[0].delta, 2);
+  assert.equal(result.movements[0].stockAfter, 5);
+});
+
+// 7. Defensa en profundidad: Prisma tenant guard
+test('Tenant guard inyecta/valida tenantId y bloquea acceso cruzado', () => {
+  const scope = { tenantId: 4, branchId: 9 };
+  runWithTenant(scope, () => {
+    const injected = enforceTenantScope('Product', 'findMany', { where: { name: 'Cerveza' } });
+    assert.equal(injected.where.tenantId, 4);
+
+    const branchInjected = enforceTenantScope('Sale', 'findMany', { where: {} });
+    assert.equal(branchInjected.where.tenantId, 4);
+    assert.equal(branchInjected.where.branchId, 9);
+
+    assert.throws(
+      () => enforceTenantScope('Product', 'findMany', { where: { tenantId: 5 } }),
+      /Acceso entre empresas bloqueado/
+    );
+    assert.throws(
+      () => enforceTenantScope('Product', 'create', { data: { name: 'X' } }),
+      /Creación sin ámbito de empresa/
+    );
+    assert.throws(
+      () => enforceTenantScope('Product', 'delete', { where: { id: 10 } }),
+      /Operación sin ámbito de empresa/
+    );
+    assert.deepEqual(
+      enforceTenantScope('Tenant', 'findUnique', { where: { id: 4 } }),
+      { where: { id: 4 } }
+    );
+  });
+});
+
+// 8. Ticket + WhatsApp
+test('Ticket y enlace WhatsApp incluyen total y cambio', () => {
+  const sale = { id: 42, subtotal: 38500, totalAmount: 38500, paymentType: 'CASH', cashReceived: 50000, changeAmount: 11500 };
+  const text = formatTicket({
+    sale,
+    products: [{ quantity: 1, unitPrice: 38500, additions: [], product: { name: 'Hamburguesa' } }],
+    branch: { name: 'Principal' },
+    tenant: { name: 'Hierba Mala', nit: '900.123.456-7' },
+  });
+  assert.match(text, /Venta #42/);
+  assert.match(text, /Total: \$38500/);
+  assert.match(text, /Cambio: \$11500/);
+  const url = buildWhatsAppLink({ sale, products: [], branch: {}, tenant: {}, phone: '+57 300 111 2222' });
+  assert.ok(url.startsWith('https://wa.me/573001112222?text='));
+});
