@@ -5,7 +5,6 @@ import { usePathname } from 'next/navigation';
 import { signOut } from 'next-auth/react';
 import {
   ShoppingBag,
-  Wallet,
   Boxes,
   LayoutGrid,
   Package,
@@ -26,7 +25,7 @@ import { NAV_ITEMS, MORE_ITEMS, can } from '@/config/permissions';
 import ThemeApplier from '@/ui/layout/ThemeApplier';
 
 const ICONS = {
-  ShoppingBag, Wallet, Boxes, LayoutGrid, Package, Leaf, Truck, Receipt,
+  ShoppingBag, Boxes, LayoutGrid, Package, Leaf, Truck, Receipt,
   Tags, BarChart3, Settings, Gamepad2, Bell, Users, Building2,
 };
 
@@ -118,7 +117,7 @@ export default function AppShell({ user, tenant, children }) {
         </div>
 
         <nav className="fixed bottom-0 inset-x-0 z-30 md:hidden bg-surface/95 backdrop-blur border-t border-line px-2 pb-[env(safe-area-inset-bottom)]">
-          <div className="grid grid-cols-4 gap-1">
+          <div className="grid grid-cols-3 gap-1">
             {tabs.map((item) => {
               const Icon = ICONS[item.icon] ?? LayoutGrid;
               const active = pathname === item.href || pathname.startsWith(`${item.href}/`);

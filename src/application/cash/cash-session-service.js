@@ -1,8 +1,10 @@
 import { z } from 'zod';
 import prisma from '@/infrastructure/db/prisma/client';
-import { conflict, notFound } from '@/core/errors';
-import { recalculateCashSession } from '@/application/sales/sale-service';
+import { conflict } from '@/core/errors';
+import { expectedTotalsFromSales } from '@/core/cash/expected-totals';
 import { roundMoney } from '@/core/sales/pricing';
+import { runWithTenant } from '@/infrastructure/db/prisma/tenant-guard';
+import { businessDayEnd } from '@/lib/business-day';
 
 export async function getCurrentSession(ctx) {
   const session = await prisma.cashRegisterSession.findFirst({
@@ -39,52 +41,45 @@ export async function openSession(ctx, raw = {}) {
   });
 }
 
-export async function closeSession(ctx, sessionId, raw) {
-  const input = z
-    .object({
-      declaredCash: z.number().min(0),
-      declaredCard: z.number().min(0).default(0),
-      declaredTrans: z.number().min(0).default(0),
-      notes: z.string().max(1000).nullable().optional(),
-    })
-    .parse(raw);
-
-  return prisma.$transaction(async (tx) => {
-    const session = await tx.cashRegisterSession.findFirst({
-      where: { id: Number(sessionId), tenantId: ctx.tenantId, branchId: ctx.branchId },
-    });
-    if (!session) throw notFound('Sesión de caja no encontrada');
-    if (session.closedAt) throw conflict('La caja ya fue cerrada');
-    const recalculated = await recalculateCashSession(tx, ctx, session.id);
-    const expectedCash = Number(recalculated?.expectedCash ?? session.expectedCash ?? 0);
-    return tx.cashRegisterSession.update({
-      where: { id: session.id },
-      data: {
-        declaredCash: roundMoney(input.declaredCash),
-        declaredCard: roundMoney(input.declaredCard),
-        declaredTrans: roundMoney(input.declaredTrans),
-        differenceCash: roundMoney(input.declaredCash - expectedCash),
-        notes: input.notes ?? null,
-        closedAt: new Date(),
-        closedById: ctx.userId,
-      },
-    });
+// Cierre automático del día operativo (05:00): declarado = esperado, diferencia 0.
+// Sin sesión de usuario: se invoca desde cron con CRON_SECRET y reingresa a runWithTenant por sesión.
+export async function closeDueSessions({ now = new Date() } = {}) {
+  const open = await prisma.cashRegisterSession.findMany({
+    where: { closedAt: null },
+    select: { id: true, tenantId: true, branchId: true, openedAt: true },
+    orderBy: { id: 'asc' },
   });
-}
+  const due = open.filter((s) => businessDayEnd(s.openedAt) <= now);
+  const closed = [];
 
-export async function listSessions(ctx, { page = 1, limit = 20 } = {}) {
-  const take = Math.min(Math.max(Number(limit) || 20, 1), 100);
-  const skip = (Math.max(Number(page) || 1, 1) - 1) * take;
-  const where = { tenantId: ctx.tenantId, branchId: ctx.branchId };
-  const [items, total] = await Promise.all([
-    prisma.cashRegisterSession.findMany({
-      where,
-      orderBy: { openedAt: 'desc' },
-      skip,
-      take,
-      include: { openedBy: { select: { id: true, username: true } }, closedBy: { select: { id: true, username: true } } },
-    }),
-    prisma.cashRegisterSession.count({ where }),
-  ]);
-  return { items, total };
+  for (const s of due) {
+    const ctx = { tenantId: s.tenantId, branchId: s.branchId };
+    const result = await runWithTenant(ctx, () =>
+      prisma.$transaction(async (tx) => {
+        const session = await tx.cashRegisterSession.findFirst({
+          where: { id: s.id, tenantId: ctx.tenantId, branchId: ctx.branchId, closedAt: null },
+        });
+        if (!session) return null;
+        const paidSales = await tx.sale.findMany({
+          where: { tenantId: ctx.tenantId, branchId: ctx.branchId, cashSessionId: session.id, status: 'PAID' },
+          include: { payments: true },
+        });
+        const { expectedCash, expectedCard, expectedTrans } = expectedTotalsFromSales(session.openingCash, paidSales);
+        return tx.cashRegisterSession.update({
+          where: { id: session.id, tenantId: ctx.tenantId },
+          data: {
+            declaredCash: expectedCash,
+            declaredCard: expectedCard,
+            declaredTrans: expectedTrans,
+            differenceCash: 0,
+            notes: 'Cierre automático 05:00',
+            closedAt: businessDayEnd(session.openedAt),
+            closedById: null,
+          },
+        });
+      })
+    );
+    if (result) closed.push({ id: result.id, tenantId: result.tenantId, branchId: result.branchId });
+  }
+  return { closedCount: closed.length, sessions: closed };
 }

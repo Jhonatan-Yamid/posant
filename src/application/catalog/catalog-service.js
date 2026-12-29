@@ -5,6 +5,15 @@ import { productSchema, ingredientSchema } from '@/config/schemas';
 
 export { productSchema, ingredientSchema };
 
+async function validateCategory(tx, ctx, categoryId) {
+  const category = await tx.category.findFirst({
+    where: { id: Number(categoryId), tenantId: ctx.tenantId },
+    select: { id: true },
+  });
+  if (!category) throw badRequest('La categoría seleccionada no pertenece a esta empresa');
+  return category.id;
+}
+
 async function validateRecipe(tx, ctx, recipe = []) {
   if (!recipe.length) return [];
   const ids = [...new Set(recipe.map((r) => r.ingredientId))];
@@ -20,10 +29,12 @@ export async function createProduct(ctx, raw) {
       const dup = await tx.product.findFirst({ where: { tenantId: ctx.tenantId, barcode: data.barcode } });
       if (dup) throw conflict('El código de barras ya existe en este tenant');
     }
+    const categoryId = await validateCategory(tx, ctx, data.categoryId);
     const recipe = await validateRecipe(tx, ctx, ingredients);
     return tx.product.create({
       data: {
         ...data,
+        categoryId,
         tenantId: ctx.tenantId,
         ingredients: {
           create: recipe.map((r) => ({
@@ -33,7 +44,7 @@ export async function createProduct(ctx, raw) {
           })),
         },
       },
-      include: { ingredients: { include: { ingredient: true } } },
+      include: { category: true, ingredients: { include: { ingredient: true } } },
     });
   });
 }
@@ -49,6 +60,7 @@ export async function updateProduct(ctx, id, raw) {
       });
       if (dup) throw conflict('El código de barras ya existe en este tenant');
     }
+    if (data.categoryId !== undefined) data.categoryId = await validateCategory(tx, ctx, data.categoryId);
     if (ingredients) {
       const recipe = await validateRecipe(tx, ctx, ingredients);
       await tx.productIngredient.deleteMany({ where: { productId: existing.id, tenantId: ctx.tenantId } });
@@ -64,7 +76,7 @@ export async function updateProduct(ctx, id, raw) {
     return tx.product.update({
       where: { id: existing.id },
       data,
-      include: { ingredients: { include: { ingredient: true } } },
+      include: { category: true, ingredients: { include: { ingredient: true } } },
     });
   });
 }

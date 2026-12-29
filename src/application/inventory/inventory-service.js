@@ -17,7 +17,7 @@ export async function getInventoryOverview(ctx, { q = '', lowOnly = false } = {}
   const [products, ingredients] = await Promise.all([
     prisma.product.findMany({
       where: { tenantId: ctx.tenantId, isActive: true, ...contains },
-      include: { ingredients: { include: { ingredient: true } } },
+      include: { category: true, ingredients: { include: { ingredient: true } } },
       orderBy: { name: 'asc' },
     }),
     prisma.ingredient.findMany({
@@ -33,7 +33,7 @@ export async function getInventoryOverview(ctx, { q = '', lowOnly = false } = {}
       stock: p.stock,
       minStock: p.minStock,
       unit: p.typeUnity ?? 'und',
-      category: p.category,
+      category: p.category?.name ?? 'Desconocida',
       composed: p.ingredients.length > 0,
       ingredients: p.ingredients.map((pi) => ({
         id: pi.ingredientId,

@@ -5,3 +5,8 @@
 | Fecha | ID | Título | Estado | Secciones de `MANIFEST.md` afectadas |
 |---|---|---|---|---|
 | 2026-12-27 | [SPEC-0001](specs/SPEC-0001-usuarios-y-panel-superadmin.md) | Alta de usuarios/sucursales (`ADMIN`) y panel privado `SUPERADMIN` | IMPLEMENTED | §2, §3, §4, §5, §6 |
+| 2026-12-27 | [SPEC-0002](specs/SPEC-0002-categorias-y-venta-rapida.md) | Categorías normalizadas (`Category`) y venta rápida sin modal | IMPLEMENTED | §2, §3, §4, §5, §6 |
+| 2026-12-27 | [SPEC-0003](specs/SPEC-0003-acordeon-catalogo-cantidad-directa-y-mixto.md) | Acordeón de catálogo, cantidad directa, desplegables sin recorte y pedido Mixto | IMPLEMENTED | §2, §4, §5, §6 |
+| 2026-12-27 | [SPEC-0004](specs/SPEC-0004-comanda-por-unidad-y-chips-de-categoria.md) | Comanda por unidad, chips solo de categorías con ítems agregados, `− [N] +` por producto y acordeón solo de ítems agregados | IMPLEMENTED | §5, §6 |
+| 2026-12-28 | [SPEC-0005](specs/SPEC-0005-contraste-de-acento-y-foco-de-pill.md) | `--accent-ink` adaptativo por contraste WCAG y foco redondeado en `.pill` | IMPLEMENTED | §5, §6 |
+| 2026-12-28 | [SPEC-0006](specs/SPEC-0006-caja-integrada-en-ventas-y-reportes-diarios.md) | Apertura de caja a pantalla completa en Ventas, cierre automático 05:00, eliminación de «Caja» y reportes diarios completos | IMPLEMENTED | §1, §2, §3, §4, §5, §6 |

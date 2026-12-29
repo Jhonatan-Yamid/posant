@@ -29,6 +29,7 @@ enum OrderType {
   DINE_IN
   TAKEAWAY
   DELIVERY
+  MIXED
 }
 
 enum PaymentMethod {
@@ -91,6 +92,7 @@ model Tenant {
   createdBy          User?                 @relation("TenantCreatedBy", fields: [createdById], references: [id])
   branches           Branch[]
   users              User[]
+  categories         Category[]
   products           Product[]
   ingredients        Ingredient[]
   providers          Provider[]
@@ -240,6 +242,22 @@ model Ingredient {
   @@index([providerId])
 }
 
+model Category {
+  id         Int      @id @default(autoincrement())
+  tenantId   Int
+  name       String
+  isAddition Boolean  @default(false)
+  isActive   Boolean  @default(true)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  tenant   Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  products Product[]
+
+  @@unique([tenantId, name])
+  @@index([tenantId])
+}
+
 model Product {
   id          Int      @id @default(autoincrement())
   tenantId    Int
@@ -251,19 +269,20 @@ model Product {
   minStock    Float    @default(0)
   typeUnity   String?
   barcode     String?
-  category    String   @default("Desconocida")
+  categoryId  Int
   isActive    Boolean  @default(true)
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
   tenant       Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  category     Category            @relation(fields: [categoryId], references: [id], onDelete: Restrict)
   ingredients  ProductIngredient[]
   providers    ProviderProduct[]
   sales        SaleProduct[]
   priceDrafts  ProductPriceDraft[]
   priceHistory PriceHistory[]
 
-  @@index([tenantId, category])
+  @@index([tenantId, categoryId])
   @@index([tenantId, barcode])
   @@index([tenantId, name])
 }

@@ -10,7 +10,6 @@ const CAPABILITY_FLAGS = [
   ['usesKitchenNotes', 'Observaciones de cocina'],
   ['usesDeliveryAddress', 'Dirección de domicilio'],
   ['usesGames', 'Juegos de mesa'],
-  ['usesCashSession', 'Sesión de caja'],
   ['usesThermalPrint', 'Impresión térmica'],
 ];
 

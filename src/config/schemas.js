@@ -7,6 +7,12 @@ const recipeSchema = z.array(
   })
 );
 
+export const categorySchema = z.object({
+  name: z.string().trim().min(1).max(80),
+  isAddition: z.boolean().default(false),
+  isActive: z.boolean().default(true),
+}).strict();
+
 export const productSchema = z.object({
   name: z.string().min(1).max(160),
   description: z.string().max(2000).nullable().optional(),
@@ -16,7 +22,7 @@ export const productSchema = z.object({
   minStock: z.number().min(0).default(0),
   typeUnity: z.string().max(30).nullable().optional(),
   barcode: z.string().max(80).nullable().optional(),
-  category: z.string().max(80).default('Desconocida'),
+  categoryId: z.number().int().positive(),
   isActive: z.boolean().default(true),
   ingredients: recipeSchema.optional(),
 });

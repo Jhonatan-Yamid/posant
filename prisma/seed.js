@@ -30,6 +30,12 @@ async function seedTenant({ slug, name, type, nit, adminPassword }) {
     },
   });
 
+  await prisma.category.upsert({
+    where: { tenantId_name: { tenantId: tenant.id, name: 'Adiciones' } },
+    update: { isAddition: true, isActive: true },
+    create: { tenantId: tenant.id, name: 'Adiciones', isAddition: true },
+  });
+
   await prisma.user.upsert({
     where: { tenantId_email: { tenantId: tenant.id, email: 'worker@posant.demo' } },
     update: { password: await bcrypt.hash('worker123', 10), role: 'WORKER', defaultBranchId: branch.id },
@@ -67,6 +73,24 @@ async function seedSuperAdmin() {
   return email;
 }
 
+async function ensureAdditionProducts(tenantId) {
+  const category = await prisma.category.findFirst({
+    where: { tenantId, isAddition: true }, orderBy: { id: 'asc' },
+  });
+  if (!category) return;
+  const additions = [
+    { name: 'Queso extra', price: 2000, stock: 50, barcode: '7701000000066' },
+    { name: 'Carne extra', price: 4500, stock: 30, barcode: '7701000000073' },
+    { name: 'Tocino', price: 3000, stock: 30, barcode: '7701000000080' },
+  ];
+  for (const data of additions) {
+    const exists = await prisma.product.findFirst({ where: { tenantId, barcode: data.barcode } });
+    if (!exists) {
+      await prisma.product.create({ data: { ...data, tenantId, categoryId: category.id, typeUnity: 'und' } });
+    }
+  }
+}
+
 async function main() {
   const superEmail = await seedSuperAdmin();
 
@@ -89,7 +113,8 @@ async function main() {
   });
 
   if ((await prisma.product.count({ where: { tenantId: tenant.id } })) > 0) {
-    console.log('Datos de demostración ya existen; se omitió la carga duplicada.');
+    await ensureAdditionProducts(tenant.id);
+    console.log('Datos de demostración ya existen; se aseguraron las categorías y adiciones.');
     return;
   }
 
@@ -121,20 +146,40 @@ async function main() {
     });
   }
 
+  const categoryDefs = [
+    ['Hamburguesas', false],
+    ['Cervezas', false],
+    ['Bebidas', false],
+    ['Entradas', false],
+    ['Adiciones', true],
+  ];
+  const categories = {};
+  for (const [name, isAddition] of categoryDefs) {
+    const c = await prisma.category.upsert({
+      where: { tenantId_name: { tenantId: tenant.id, name } },
+      update: { isAddition },
+      create: { tenantId: tenant.id, name, isAddition },
+    });
+    categories[name] = c.id;
+  }
+
   const products = [
     {
-      name: 'Hamburguesa Clásica', category: 'Hamburguesas', price: 18500, rappiPrice: 19500, barcode: '7701000000011',
+      name: 'Hamburguesa Clásica', categoryId: categories['Hamburguesas'], price: 18500, rappiPrice: 19500, barcode: '7701000000011',
       recipe: [
         ['Pan brioche', 2], ['Carne de res', 1], ['Queso cheddar', 1], ['Lechuga', 1], ['Tomate', 1],
       ],
     },
     {
-      name: 'Hamburguesa Doble', category: 'Hamburguesas', price: 24500, rappiPrice: 25500, barcode: '7701000000028',
+      name: 'Hamburguesa Doble', categoryId: categories['Hamburguesas'], price: 24500, rappiPrice: 25500, barcode: '7701000000028',
       recipe: [['Pan brioche', 2], ['Carne de res', 2], ['Queso cheddar', 2], ['Lechuga', 1]],
     },
-    { name: 'Cerveza Nacional', category: 'Cervezas', price: 6500, stock: 24, minStock: 6, barcode: '7701000000035' },
-    { name: 'Limonada de panela', category: 'Bebidas', price: 5000, barcode: '7701000000042', recipe: [['Limón', 2], ['Panela', 1]] },
-    { name: 'Papas fritas', category: 'Entradas', price: 9000, stock: 20, minStock: 5, barcode: '7701000000059' },
+    { name: 'Cerveza Nacional', categoryId: categories['Cervezas'], price: 6500, stock: 24, minStock: 6, barcode: '7701000000035' },
+    { name: 'Limonada de panela', categoryId: categories['Bebidas'], price: 5000, barcode: '7701000000042', recipe: [['Limón', 2], ['Panela', 1]] },
+    { name: 'Papas fritas', categoryId: categories['Entradas'], price: 9000, stock: 20, minStock: 5, barcode: '7701000000059' },
+    { name: 'Queso extra', categoryId: categories['Adiciones'], price: 2000, stock: 50, barcode: '7701000000066' },
+    { name: 'Carne extra', categoryId: categories['Adiciones'], price: 4500, stock: 30, barcode: '7701000000073' },
+    { name: 'Tocino', categoryId: categories['Adiciones'], price: 3000, stock: 30, barcode: '7701000000080' },
   ];
   for (const { recipe = [], ...data } of products) {
     await prisma.product.create({
@@ -165,10 +210,6 @@ async function main() {
       description: 'Revisar existencias de carne y pan antes del fin de semana',
       alertTime: new Date(Date.now() + 86400000),
     },
-  });
-
-  await prisma.cashRegisterSession.create({
-    data: { tenantId: tenant.id, branchId: branch.id, openedById: admin.id, openingCash: 100000 },
   });
 
   console.log('Seed listo:');

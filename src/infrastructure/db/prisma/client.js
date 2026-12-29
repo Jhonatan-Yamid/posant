@@ -1,5 +1,5 @@
 import { PrismaClient } from '@prisma/client';
-import { enforceTenantScope } from './tenant-guard';
+import { enforceTenantScope } from './tenant-guard.js';
 
 const globalForPrisma = globalThis;
 

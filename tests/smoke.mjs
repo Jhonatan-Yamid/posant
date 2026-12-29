@@ -59,10 +59,31 @@ const tenant = await db.tenant.findUniqueOrThrow({ where: { slug: 'hierba-mala' 
 const beer = await db.product.findFirstOrThrow({ where: { tenantId: tenant.id, name: 'Cerveza Nacional' } });
 const pan = await db.ingredient.findFirstOrThrow({ where: { tenantId: tenant.id, name: 'Pan brioche' } });
 
-await check('Búsqueda de catálogo por código de barras', async () => {
+await check('Búsqueda de catálogo por código de barras y flag isAddition', async () => {
   const r = await admin('/api/catalog/search?q=7701000000011');
   assert.equal(r.status, 200, r.text);
-  assert.ok((r.json.items ?? []).some((p) => p.name === 'Hamburguesa Clásica'));
+  const burger = (r.json.items ?? []).find((p) => p.name === 'Hamburguesa Clásica');
+  assert.ok(burger);
+  assert.equal(burger.category, 'Hamburguesas');
+  assert.equal(burger.isAddition, false);
+  const all = await admin('/api/catalog/search');
+  assert.equal(all.status, 200, all.text);
+  const existingAddition = (all.json.items ?? []).find((p) => p.isAddition === true);
+  if (existingAddition) {
+    assert.equal(existingAddition.category, 'Adiciones');
+  } else {
+    const cats = await admin('/api/categories');
+    const additionCat = (cats.json.items ?? []).find((c) => c.isAddition === true);
+    assert.ok(additionCat, 'Debe existir una categoría de adiciones');
+    const created = await admin('/api/products', { method: 'POST', body: {
+      name: 'Queso extra (smoke)', price: 2000, stock: 10, categoryId: additionCat.id,
+    } });
+    assert.equal(created.status, 201, created.text);
+    const additions = await admin('/api/catalog/search?q=Queso%20extra');
+    assert.ok((additions.json.items ?? []).some((p) => p.name === 'Queso extra (smoke)' && p.isAddition === true));
+    await db.saleProduct.deleteMany({ where: { productId: created.json.item.id } });
+    await db.product.delete({ where: { id: created.json.item.id } });
+  }
 });
 
 await check('WORKER ajusta inventario con auditoría', async () => {
@@ -96,28 +117,57 @@ await check('Publicación atómica de borrador de precios + PriceHistory', async
   await db.product.update({ where: { id: beer.id }, data: { price: original } });
 });
 
-await check('RBAC caja: WORKER no cierra, ADMIN cierra y reabre', async () => {
+await check('SPEC-0006: cron 05:00 protegido, cierra con diferencia 0 y sin cierre manual', async () => {
+  assert.equal((await fetch(`${BASE}/api/cron/close-cash-sessions`, { method: 'POST' })).status, 401);
+  const wrong = await fetch(`${BASE}/api/cron/close-cash-sessions`, {
+    method: 'POST', headers: { authorization: 'Bearer incorrecto' },
+  });
+  assert.equal(wrong.status, 401);
+
+  const adminUser = await db.user.findFirstOrThrow({ where: { tenantId: tenant.id, role: 'ADMIN' } });
+  const branch = await db.branch.findFirstOrThrow({ where: { tenantId: tenant.id } });
+  const openedAt = new Date();
+  openedAt.setDate(openedAt.getDate() - 2);
+  openedAt.setHours(5, 10, 0, 0);
+  const due = await db.cashRegisterSession.create({
+    data: { tenantId: tenant.id, branchId: branch.id, openedById: adminUser.id, openingCash: 50000, expectedCash: 50000, openedAt },
+  });
+  try {
+    const cron = await fetch(`${BASE}/api/cron/close-cash-sessions`, {
+      method: 'POST', headers: { authorization: `Bearer ${process.env.CRON_SECRET}` },
+    });
+    const cronText = await cron.text();
+    assert.equal(cron.status, 200, cronText);
+    const body = JSON.parse(cronText);
+    assert.ok(body.sessions.some((s) => s.id === due.id));
+    const closed = await db.cashRegisterSession.findUniqueOrThrow({ where: { id: due.id } });
+    assert.equal(closed.declaredCash, 50000);
+    assert.equal(closed.differenceCash, 0);
+    assert.equal(closed.closedById, null);
+    assert.equal(closed.closedAt.getHours(), 5);
+    assert.equal(closed.closedAt.getDate(), openedAt.getDate() + 1);
+  } finally {
+    await db.cashRegisterSession.delete({ where: { id: due.id } }).catch(() => {});
+  }
+
   const current = await admin('/api/cash-sessions');
   let session = current.json.item;
   if (!session) {
-    const opened = await admin('/api/cash-sessions', { method: 'POST', body: { openingCash: 100000 } });
+    const opened = await worker('/api/cash-sessions', { method: 'POST', body: { openingCash: 100000 } });
     assert.equal(opened.status, 201, opened.text);
     session = opened.json.item;
   }
-  const declaredCash = Number(session.expectedCash ?? session.openingCash);
-  const denied = await worker(`/api/cash-sessions/${session.id}/close`, { method: 'POST', body: { declaredCash } });
-  assert.equal(denied.status, 403, denied.text);
-  const closed = await admin(`/api/cash-sessions/${session.id}/close`, { method: 'POST', body: { declaredCash } });
-  assert.equal(closed.status, 200, closed.text);
-  assert.equal(closed.json.item.differenceCash, 0);
-  const reopened = await admin('/api/cash-sessions', { method: 'POST', body: { openingCash: 100000 } });
-  assert.equal(reopened.status, 201, reopened.text);
+  const manualClose = await admin(`/api/cash-sessions/${session.id}/close`, { method: 'POST', body: { declaredCash: 100000 } });
+  assert.equal(manualClose.status, 404, manualClose.text);
 });
 
 await check('Reportes y proveedores: ADMIN OK, WORKER 403', async () => {
-  const report = await admin('/api/reports');
+  const report = await admin('/api/reports?rangeDays=7&maWindow=3');
   assert.equal(report.status, 200, report.text);
-  assert.ok(report.json.totals);
+  assert.equal(typeof report.json.totals.openingCash, 'number');
+  assert.ok(Array.isArray(report.json.byCategory));
+  assert.equal(report.json.dailyReport.length, 7);
+  assert.ok(report.json.byCategory.some((c) => c.products.some((p) => p.quantity === 0)));
   assert.equal((await worker('/api/reports')).status, 403);
   assert.equal((await admin('/api/providers')).status, 200);
   assert.equal((await worker('/api/providers')).status, 403);

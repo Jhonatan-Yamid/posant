@@ -51,6 +51,9 @@ export async function createTenant(input, superAdminId) {
           createdById: superAdminId,
         },
       });
+      await tx.category.create({
+        data: { tenantId: tenant.id, name: 'Adiciones', isAddition: true },
+      });
       const branch = await tx.branch.create({
         data: { tenantId: tenant.id, name: data.branchName, address: 'Centro', phone: '' },
       });

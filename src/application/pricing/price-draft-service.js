@@ -25,11 +25,15 @@ const updateDraftSchema = z.object({
 });
 
 export async function listBatches(ctx) {
-  return prisma.priceDraftBatch.findMany({
+  const batches = await prisma.priceDraftBatch.findMany({
     where: { tenantId: ctx.tenantId },
     orderBy: { createdAt: 'desc' },
-    include: { items: { include: { product: { select: { id: true, name: true, category: true, barcode: true } } } } },
+    include: { items: { include: { product: { select: { id: true, name: true, barcode: true, category: { select: { name: true } } } } } } },
   });
+  return batches.map((batch) => ({
+    ...batch,
+    items: batch.items.map((i) => ({ ...i, product: { ...i.product, category: i.product.category?.name ?? 'Desconocida' } })),
+  }));
 }
 
 export async function createBatch(ctx, raw) {

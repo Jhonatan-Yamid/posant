@@ -4,7 +4,7 @@ import { forbidden } from '@/core/errors';
 // Defense-in-depth tenant isolation enforced at the Prisma query boundary.
 // Business services still scope explicitly via BaseRepository / ctx.tenantId.
 export const TENANT_SCOPED_MODELS = new Set([
-  'Branch', 'User', 'Game', 'Provider', 'ProviderProduct', 'ProviderMovement',
+  'Branch', 'User', 'Category', 'Game', 'Provider', 'ProviderProduct', 'ProviderMovement',
   'Ingredient', 'Product', 'ProductIngredient', 'PriceDraftBatch', 'ProductPriceDraft',
   'PriceHistory', 'InventoryMovement', 'CashRegisterSession', 'Sale', 'SalePayment',
   'SaleProduct', 'SaleProductAddition', 'Alert', 'Subscription',

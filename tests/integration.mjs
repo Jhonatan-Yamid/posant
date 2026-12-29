@@ -98,14 +98,57 @@ const pan = await db.ingredient.findFirstOrThrow({ where: { tenantId: tenant.id,
 const burger = await db.product.findFirstOrThrow({ where: { tenantId: tenant.id, name: 'Hamburguesa Clásica' } });
 const beer = await db.product.findFirstOrThrow({ where: { tenantId: tenant.id, name: 'Cerveza Nacional' } });
 
+// Cada día operativo arranca sin sesión: se cierran las sesiones abiertas previas para probar la apertura obligatoria.
+await db.cashRegisterSession.updateMany({
+  where: { closedAt: null },
+  data: {
+    closedAt: new Date(new Date().getFullYear(), new Date().getMonth(), new Date().getDate(), 5, 0, 0),
+    declaredCash: 100000,
+    declaredCard: 0,
+    declaredTrans: 0,
+    differenceCash: 0,
+    notes: 'Cierre automático 05:00',
+  },
+});
+
 const worker = await login('hierba-mala', 'worker@posant.demo', 'worker123');
 const admin = await login('hierba-mala', 'admin@posant.demo', 'admin123');
 
-await check('WORKER POST /api/products → 403', async () => {
+await check('SPEC-0006: sin caja abierta no se vende; WORKER abre; sin botón/historial de cierre', async () => {
+  const none = await admin.api('/api/cash-sessions');
+  assert.equal(none.status, 200, JSON.stringify(none.body));
+  assert.equal(none.body.item, null);
+
+  const blocked = await admin.api('/api/sales', { method: 'POST', body: {
+    items: [{ productId: beer.id, quantity: 1 }], payNow: true, paymentType: 'CASH',
+  } });
+  assert.equal(blocked.status, 409, JSON.stringify(blocked.body));
+  assert.match(blocked.body?.error?.message ?? '', /abrir caja/i);
+
+  const opened = await worker.api('/api/cash-sessions', { method: 'POST', body: { openingCash: 100000 } });
+  assert.equal(opened.status, 201, JSON.stringify(opened.body));
+  assert.equal(opened.body.item.openingCash, 100000);
+  assert.equal(opened.body.item.closedAt, null);
+
+  const duplicate = await admin.api('/api/cash-sessions', { method: 'POST', body: { openingCash: 50000 } });
+  assert.equal(duplicate.status, 409, JSON.stringify(duplicate.body));
+
+  const manualClose = await admin.api(`/api/cash-sessions/${opened.body.item.id}/close`, {
+    method: 'POST', body: { declaredCash: 100000 },
+  });
+  assert.equal(manualClose.status, 404, JSON.stringify(manualClose.body));
+  const cashPage = await fetch(`${BASE}/cash`);
+  assert.equal(cashPage.status, 404);
+});
+
+await check('WORKER POST /api/products y /api/categories → 403', async () => {
   const res = await worker.api('/api/products', { method: 'POST', body: {
     name: 'Producto prohibido', price: 1000, stock: 1,
   } });
   assert.equal(res.status, 403, JSON.stringify(res.body));
+  const cat = await worker.api('/api/categories', { method: 'POST', body: { name: 'Prohibida' } });
+  assert.equal(cat.status, 403, JSON.stringify(cat.body));
+  assert.equal((await worker.api('/api/categories')).status, 403);
 });
 
 await check('WORKER descuento en venta → 403', async () => {
@@ -196,6 +239,88 @@ await check('Anulación ADMIN repone stock con SALE_REVERSAL / VOID_SALE:<id>', 
   assert.equal(movement.reference, `VOID_SALE:${changeSaleId}`);
 });
 
+await check('SPEC-0003: venta con orderType MIXED persiste y se edita', async () => {
+  const res = await admin.api('/api/sales', { method: 'POST', body: {
+    items: [{ productId: beer.id, quantity: 3 }],
+    orderType: 'MIXED',
+    payNow: true,
+    paymentType: 'CASH',
+    cashReceived: 30000,
+  } });
+  assert.equal(res.status, 201, JSON.stringify(res.body));
+  assert.equal(res.body.sale.orderType, 'MIXED');
+  const stored = await db.sale.findUniqueOrThrow({ where: { id: res.body.sale.id } });
+  assert.equal(stored.orderType, 'MIXED');
+  const patched = await admin.api(`/api/sales/${res.body.sale.id}`, { method: 'PATCH', body: {
+    items: [{ productId: beer.id, quantity: 3 }],
+    orderType: 'TAKEAWAY',
+  } });
+  assert.equal(patched.status, 200, JSON.stringify(patched.body));
+  assert.equal(patched.body.sale?.orderType ?? patched.body.item?.orderType, 'TAKEAWAY');
+  assert.equal((await db.sale.findUniqueOrThrow({ where: { id: res.body.sale.id } })).orderType, 'TAKEAWAY');
+});
+
+await check('SPEC-0004: unidades del mismo producto con adiciones y observación independientes', async () => {
+  const queso = await db.product.findFirstOrThrow({ where: { tenantId: tenant.id, name: 'Queso extra' } });
+  const tocino = await db.product.findFirstOrThrow({ where: { tenantId: tenant.id, name: 'Tocino' } });
+  const panBefore = (await db.ingredient.findUniqueOrThrow({ where: { id: pan.id } })).stock;
+  const res = await admin.api('/api/sales', { method: 'POST', body: {
+    items: [
+      { productId: burger.id, quantity: 1, additions: [{ additionId: queso.id, name: queso.name, price: queso.price }], observation: 'sin cebolla' },
+      { productId: burger.id, quantity: 1, additions: [{ additionId: tocino.id, name: tocino.name, price: tocino.price }], observation: 'bien cocida' },
+      { productId: burger.id, quantity: 1 },
+    ],
+    orderType: 'MIXED',
+    payNow: true,
+    paymentType: 'CASH',
+    cashReceived: 100000,
+  } });
+  assert.equal(res.status, 201, JSON.stringify(res.body));
+  const lines = await db.saleProduct.findMany({
+    where: { saleId: res.body.sale.id, productId: burger.id },
+    include: { additions: true },
+    orderBy: { id: 'asc' },
+  });
+  assert.equal(lines.length, 3);
+  assert.deepEqual(lines.map((l) => l.quantity), [1, 1, 1]);
+  assert.deepEqual(lines.map((l) => l.observation), ['sin cebolla', 'bien cocida', null]);
+  assert.deepEqual(lines.map((l) => l.additions.map((a) => a.name)), [['Queso extra'], ['Tocino'], []]);
+  const panAfter = await db.ingredient.findUniqueOrThrow({ where: { id: pan.id } });
+  assert.equal(panAfter.stock, panBefore - 6); // 2 panes por hamburguesa × 3 unidades
+});
+
+await check('SPEC-0006: reportes con focos/métodos separados, mapa completo con ceros y Ventas Diarias', async () => {
+  const res = await admin.api('/api/reports?rangeDays=7&maWindow=3');
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  const r = res.body;
+  assert.equal(typeof r.totals.openingCash, 'number');
+  assert.equal(typeof r.totals.cash, 'number');
+  assert.equal(typeof r.totals.card, 'number');
+  assert.equal(typeof r.totals.transfer, 'number');
+
+  const cats = await admin.api('/api/categories');
+  const prods = await admin.api('/api/products');
+  assert.equal(cats.status, 200);
+  assert.equal(prods.status, 200);
+  assert.ok(r.byCategory.length >= cats.body.items.filter((c) => c.isActive).length);
+  assert.ok(r.byCategory.some((c) => c.isAddition === true), 'Debe aparecer la categoría Adiciones');
+  assert.ok(r.byCategory.some((c) => c.products.some((p) => p.quantity === 0 && p.revenue === 0)),
+    'Deben aparecer productos con 0 ventas');
+  const additions = r.byCategory.find((c) => c.isAddition === true);
+  assert.ok(additions.products.some((p) => p.name === 'Queso extra'));
+  assert.ok(additions.revenue > 0, 'Las adiciones vendidas deben contabilizarse en su categoría');
+
+  assert.equal(r.dailyReport.length, 7);
+  assert.ok(r.dailyReport.every((d) => typeof d.totalVentas === 'number' && 'promedioMovil' in d && 'variacionPct' in d));
+  assert.equal(r.dailyReport[0].promedioMovil, null);
+  assert.ok(r.dailyReport[2].promedioMovil != null);
+  const withSession = r.dailyReport.find((d) => d.cierre);
+  assert.ok(withSession, 'Debe haber cierre del día con fondo inicial');
+  assert.ok(withSession.cierre.fondoInicial > 0);
+  const dailyFondos = r.dailyReport.reduce((s, d) => s + (d.cierre?.fondoInicial ?? 0), 0);
+  assert.equal(Math.round(dailyFondos), Math.round(r.totals.openingCash));
+});
+
 await check('Aislamiento entre tenants (fruver-demo no ve datos de hierba-mala)', async () => {
   const fruver = await login('fruver-demo', 'admin@posant.demo', 'fruver123');
   assert.notEqual(fruver.session.user.tenantId, tenant.id);
@@ -206,6 +331,67 @@ await check('Aislamiento entre tenants (fruver-demo no ve datos de hierba-mala)'
   const sales = await fruver.api('/api/sales');
   assert.equal(sales.status, 200);
   assert.ok(!(sales.body?.items ?? []).some((s) => s.id === changeSaleId));
+});
+
+await check('SPEC-0002: catálogo expone category e isAddition desde Category', async () => {
+  const res = await worker.api('/api/catalog/search');
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  const items = res.body.items ?? [];
+  assert.ok(items.length > 0);
+  assert.ok(items.every((p) => typeof p.category === 'string' && typeof p.isAddition === 'boolean'));
+  assert.ok(items.some((p) => p.isAddition === true), 'Debe existir al menos una categoría de adición');
+  assert.ok(items.some((p) => p.isAddition === false), 'Deben existir productos normales');
+  const byCategory = await admin.api('/api/products?q=Hamburguesas');
+  assert.equal(byCategory.status, 200, JSON.stringify(byCategory.body));
+  assert.ok((byCategory.body.items ?? []).some((p) => p.name === 'Hamburguesa Clásica' && p.category === 'Hamburguesas'));
+  assert.equal((await admin.api('/api/catalog/search?q=7701000000011')).status, 200);
+});
+
+await check('SPEC-0002: CRUD de categorías (normalización, 409 duplicado, FK, borrado protegido)', async () => {
+  const otherTenant = await db.tenant.findUniqueOrThrow({ where: { slug: 'fruver-demo' } });
+  const otherCategory = await db.category.findFirstOrThrow({ where: { tenantId: otherTenant.id } });
+  const created = await admin.api('/api/categories', { method: 'POST', body: { name: '  Postres  ', isAddition: false } });
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  assert.equal(created.body.item.name, 'Postres');
+  assert.equal(created.body.item.tenantId, tenant.id);
+  const catId = created.body.item.id;
+
+  const duplicate = await admin.api('/api/categories', { method: 'POST', body: { name: 'postres' } });
+  assert.equal(duplicate.status, 409, JSON.stringify(duplicate.body));
+  const rename = await admin.api(`/api/categories/${catId}`, { method: 'PATCH', body: { name: 'Postres fríos' } });
+  assert.equal(rename.status, 200, JSON.stringify(rename.body));
+  assert.equal(rename.body.item.name, 'Postres fríos');
+
+  const product = await admin.api('/api/products', { method: 'POST', body: {
+    name: 'Brownie de prueba', price: 5000, stock: 10, categoryId: catId,
+  } });
+  assert.equal(product.status, 201, JSON.stringify(product.body));
+  assert.equal(product.body.item.category, 'Postres fríos');
+
+  const renameAgain = await admin.api(`/api/categories/${catId}`, { method: 'PATCH', body: { name: 'Postres fríos x2' } });
+  assert.equal(renameAgain.status, 200, JSON.stringify(renameAgain.body));
+  const afterRename = await admin.api(`/api/products/${product.body.item.id}`);
+  assert.equal(afterRename.body.item.category, 'Postres fríos x2', 'Renombrar categoría actualiza la FK de todos sus productos');
+
+  const blockedDelete = await admin.api(`/api/categories/${catId}`, { method: 'DELETE' });
+  assert.equal(blockedDelete.status, 409, JSON.stringify(blockedDelete.body));
+  const foreignCategory = await admin.api('/api/products', { method: 'POST', body: {
+    name: 'Producto ajeno', price: 1000, categoryId: otherCategory.id,
+  } });
+  assert.equal(foreignCategory.status, 400, JSON.stringify(foreignCategory.body));
+  const freeText = await admin.api('/api/products', { method: 'POST', body: {
+    name: 'Producto texto libre', price: 1000, category: 'Inventada',
+  } });
+  assert.equal(freeText.status, 400, JSON.stringify(freeText.body));
+
+  await db.saleProduct.deleteMany({ where: { productId: product.body.item.id } });
+  await db.product.delete({ where: { id: product.body.item.id } });
+  const deleted = await admin.api(`/api/categories/${catId}`, { method: 'DELETE' });
+  assert.equal(deleted.status, 200, JSON.stringify(deleted.body));
+  assert.equal((await admin.api('/api/sales')).status, 200);
+  assert.equal((await admin.api('/api/reports')).status, 200);
+  assert.equal((await admin.api('/api/inventory')).status, 200);
+  assert.equal((await admin.api('/api/price-drafts')).status, 200);
 });
 
 const superEmail = process.env.SUPERADMIN_EMAIL ?? 'superadmin@posant.demo';
@@ -306,12 +492,29 @@ async function checkTenantCruds(newAdmin, tenantId, branchId, slug) {
     const lastAdmin = await newAdmin.api(`/api/users/${own.id}`, { method: 'PATCH', body: { isActive: false } });
     assert.equal(lastAdmin.status, 409, JSON.stringify(lastAdmin.body));
   });
+
+  await check('ADMIN crea categoría propia y producto solo con categoryId del tenant', async () => {
+    const list = await newAdmin.api('/api/categories');
+    assert.equal(list.status, 200, JSON.stringify(list.body));
+    assert.ok(list.body.items.every((c) => c.tenantId === tenantId), 'Solo categorías propias');
+    assert.ok(list.body.items.some((c) => c.name === 'Adiciones' && c.isAddition === true));
+
+    const cat = await newAdmin.api('/api/categories', { method: 'POST', body: { name: 'Bebidas nuevas', isAddition: false } });
+    assert.equal(cat.status, 201, JSON.stringify(cat.body));
+    const product = await newAdmin.api('/api/products', { method: 'POST', body: {
+      name: 'Gaseosa', price: 4000, stock: 5, categoryId: cat.body.item.id,
+    } });
+    assert.equal(product.status, 201, JSON.stringify(product.body));
+    assert.equal(product.body.item.category, 'Bebidas nuevas');
+  });
 }
 
 await check('Limpieza de tenant de prueba', async () => {
   const created = await db.tenant.findUnique({ where: { slug: testSlug } });
   if (created) {
     await db.user.deleteMany({ where: { tenantId: created.id } });
+    await db.product.deleteMany({ where: { tenantId: created.id } });
+    await db.category.deleteMany({ where: { tenantId: created.id } });
     await db.branch.deleteMany({ where: { tenantId: created.id } });
     await db.tenant.delete({ where: { id: created.id } });
   }

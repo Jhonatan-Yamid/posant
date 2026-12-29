@@ -2,16 +2,18 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Search, Plus, Minus, ChevronDown, ChevronRight, ShoppingBag,
-  Wallet, X, Check, AlertTriangle, MessageSquare, Send, Share2,
+  Search, Plus, Minus, ChevronDown, ChevronRight, Copy,
+  Wallet, X, AlertTriangle, Send, Share2,
 } from 'lucide-react';
 import { useApp } from '@/ui/layout/AppProvider';
 import { can } from '@/config/permissions';
+import { ORDER_TYPES as ORDER_TYPE_VALUES } from '@/core/sales/order-types';
 
 const ORDER_TYPES = [
-  { value: 'DINE_IN', label: 'En mesa' },
-  { value: 'TAKEAWAY', label: 'Para llevar' },
-  { value: 'DELIVERY', label: 'Domicilio' },
+  { value: ORDER_TYPE_VALUES[0], label: 'En mesa' },
+  { value: ORDER_TYPE_VALUES[1], label: 'Para llevar' },
+  { value: ORDER_TYPE_VALUES[2], label: 'Domicilio' },
+  { value: ORDER_TYPE_VALUES[3], label: 'Mixto' },
 ];
 const PAY_METHODS = [
   { value: 'CASH', label: 'Efectivo' },
@@ -19,21 +21,53 @@ const PAY_METHODS = [
   { value: 'CARD', label: 'Datáfono' },
   { value: 'MIXED', label: 'Mixto' },
 ];
+const MAX_UNITS_PER_ADD = 100;
 
 const money = (n) => `$${Number(n ?? 0).toLocaleString('es-CO')}`;
 const lineTotal = (item) =>
   (Number(item.unitPrice ?? 0) + (item.additions ?? []).reduce((s, a) => s + Number(a.price ?? 0), 0)) *
-  Number(item.quantity ?? 0);
+  Number(item.quantity ?? 1);
+const matchesTerm = (product, term) => {
+  const t = term.trim().toLowerCase();
+  if (!t) return false;
+  return (
+    product.name.toLowerCase().includes(t) ||
+    (product.barcode ?? '').toLowerCase().includes(t) ||
+    (product.category ?? '').toLowerCase().includes(t)
+  );
+};
+const newUnitKey = () => `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+const newUnit = (product, quantity = 1) => ({
+  key: newUnitKey(),
+  productId: product.id,
+  product,
+  category: product.category ?? 'Desconocida',
+  quantity,
+  unitPrice: product.price,
+  additions: [],
+  observation: '',
+});
 
 export default function PosScreen() {
-  const { role, capabilities, games = [], branches = [], branchId, tenant } = useApp();
+  const { role, capabilities, games = [], branches = [], branchId } = useApp();
+  const [cashSession, setCashSession] = useState(undefined);
+  const [openingCash, setOpeningCash] = useState('');
+  const [opening, setOpening] = useState(false);
+  const [cashError, setCashError] = useState('');
   const [products, setProducts] = useState([]);
   const [q, setQ] = useState('');
-  const [category, setCategory] = useState('');
+  const [addQty, setAddQty] = useState('1');
+  const [dropdownOpen, setDropdownOpen] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(-1);
+  const [activeCategory, setActiveCategory] = useState('');
+  const [expandedCategories, setExpandedCategories] = useState({});
+  const [expandedProducts, setExpandedProducts] = useState({});
+  const [expandedUnits, setExpandedUnits] = useState({});
   const [items, setItems] = useState([]);
-  const [composer, setComposer] = useState(null); // { product, quantity, additions, observation, addQuery }
-  const [collapsedCats, setCollapsedCats] = useState({});
-  const [openProducts, setOpenProducts] = useState({});
+  const [productQtyDrafts, setProductQtyDrafts] = useState({});
+  const [additionQueries, setAdditionQueries] = useState({});
+  const [additionOpen, setAdditionOpen] = useState({});
+  const [additionIndex, setAdditionIndex] = useState({});
   const [closeForm, setCloseForm] = useState({
     gameId: '',
     table: '',
@@ -49,131 +83,416 @@ export default function PosScreen() {
   const [pay, setPay] = useState({ paymentType: 'CASH', cashReceived: '', mixedCash: '', mixedCard: '', mixedTrans: '' });
   const [notice, setNotice] = useState(null);
   const searchRef = useRef(null);
+  const addQtyRef = useRef(null);
+  const additionRefs = useRef({});
 
   useEffect(() => {
     let active = true;
     Promise.resolve().then(() => {
       if (!active) return;
+      fetch('/api/cash-sessions')
+        .then((r) => (r.ok ? r.json() : { item: null }))
+        .then((d) => setCashSession(d.item ?? null))
+        .catch(() => setCashSession(null));
       fetch('/api/catalog/search')
-      .then((r) => r.json())
-      .then((d) => setProducts(d.items ?? []))
-      .catch(() => {});
-    try {
-      const saved = JSON.parse(localStorage.getItem('posant:lastClose') || '{}');
-      setCloseForm((f) => ({ ...f, table: saved.table ?? '', orderType: saved.orderType ?? 'DINE_IN', gameId: saved.gameId ?? '' }));
-    } catch {}
-
-    const saleId = new URLSearchParams(window.location.search).get('sale');
-    if (saleId) {
-      setEditingSaleId(Number(saleId));
-      fetch(`/api/sales/${saleId}`)
-        .then((r) => (r.ok ? r.json() : null))
-        .then((d) => {
-          if (!d?.item) return;
-          const s = d.item;
-          setCloseForm({
-            gameId: s.gameId ? String(s.gameId) : '',
-            table: s.table ?? '',
-            orderType: s.orderType,
-            deliveryAddress: s.deliveryAddress ?? '',
-            generalObservation: s.generalObservation ?? '',
-            discountPercent: s.discountPercent ?? 0,
-          });
-          setItems(
-            s.products.map((sp) => ({
-              key: sp.id,
-              productId: sp.productId,
-              product: sp.product,
-              category: sp.product?.category ?? 'Desconocida',
-              quantity: sp.quantity,
-              unitPrice: sp.unitPrice,
-              additions: sp.additions.map((a) => ({ additionId: a.additionId, name: a.name, price: a.price })),
-              observation: sp.observation ?? '',
-            }))
-          );
-        })
+        .then((r) => r.json())
+        .then((d) => setProducts(d.items ?? []))
         .catch(() => {});
-    }
+      try {
+        const saved = JSON.parse(localStorage.getItem('posant:lastClose') || '{}');
+        setCloseForm((f) => ({ ...f, table: saved.table ?? '', orderType: saved.orderType ?? 'DINE_IN', gameId: saved.gameId ?? '' }));
+      } catch {}
+
+      const saleId = new URLSearchParams(window.location.search).get('sale');
+      if (saleId) {
+        setEditingSaleId(Number(saleId));
+        fetch(`/api/sales/${saleId}`)
+          .then((r) => (r.ok ? r.json() : null))
+          .then((d) => {
+            if (!d?.item) return;
+            const s = d.item;
+            setCloseForm({
+              gameId: s.gameId ? String(s.gameId) : '',
+              table: s.table ?? '',
+              orderType: s.orderType,
+              deliveryAddress: s.deliveryAddress ?? '',
+              generalObservation: s.generalObservation ?? '',
+              discountPercent: s.discountPercent ?? 0,
+            });
+            const units = [];
+            for (const sp of s.products) {
+              const additions = (sp.additions ?? []).map((a) => ({ additionId: a.additionId, name: a.name, price: a.price }));
+              const observation = sp.observation ?? '';
+              const qty = Math.max(1, Math.round(Number(sp.quantity) || 1));
+              const count = Math.min(qty, MAX_UNITS_PER_ADD);
+              for (let i = 0; i < count; i++) {
+                units.push({
+                  key: newUnitKey(),
+                  productId: sp.productId,
+                  product: sp.product,
+                  category: sp.product?.category ?? 'Desconocida',
+                  quantity: i === count - 1 ? qty - (count - 1) : 1,
+                  unitPrice: sp.unitPrice,
+                  additions: i === 0 ? additions : additions.map((a) => ({ ...a })),
+                  observation: i === 0 ? observation : '',
+                });
+              }
+            }
+            setItems(units);
+          })
+          .catch(() => {});
+      }
     });
     return () => { active = false; };
   }, []);
 
-  const categories = useMemo(
-    () => [...new Set(products.map((p) => p.category).filter(Boolean))].sort(),
-    [products]
-  );
+  // Catálogo principal (sin adiciones) para el combobox; los chips salen solo de lo agregado.
+  const catalogProducts = useMemo(() => products.filter((p) => !p.isAddition), [products]);
+  const additions = useMemo(() => products.filter((p) => p.isAddition), [products]);
 
   const matches = useMemo(() => {
     const term = q.trim().toLowerCase();
-    return products.filter((p) => {
-      if (category && p.category !== category) return false;
-      if (!term) return true;
-      return (
-        p.name.toLowerCase().includes(term) ||
-        (p.barcode ?? '').toLowerCase().includes(term) ||
-        p.category.toLowerCase().includes(term)
-      );
-    });
-  }, [products, q, category]);
+    if (!term) return [];
+    const exactBarcode = catalogProducts.filter((p) => (p.barcode ?? '').toLowerCase() === term);
+    if (exactBarcode.length) return exactBarcode.slice(0, 10);
+    return catalogProducts.filter((p) => matchesTerm(p, term)).slice(0, 10);
+  }, [catalogProducts, q]);
+  const showDropdown = dropdownOpen && q.trim().length > 0;
 
-  const grouped = useMemo(() => {
-    const map = new Map();
+  // Única fuente de la comanda: solo categorías y productos con unidades agregadas.
+  const groupedCategories = useMemo(() => {
+    const byCat = new Map();
     for (const item of items) {
-      const cat = item.product?.category ?? 'Desconocida';
-      const list = map.get(cat) ?? [];
-      list.push(item);
-      map.set(cat, list);
+      const cat = item.category ?? 'Desconocida';
+      if (!byCat.has(cat)) byCat.set(cat, new Map());
+      const byProduct = byCat.get(cat);
+      if (!byProduct.has(item.productId)) {
+        byProduct.set(item.productId, { productId: item.productId, product: item.product, lines: [] });
+      }
+      byProduct.get(item.productId).lines.push(item);
     }
-    return [...map.entries()];
+    return [...byCat.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([category, byProduct]) => ({
+        category,
+        products: [...byProduct.values()],
+        count: [...byProduct.values()].reduce((s, g) => s + g.lines.length, 0),
+        total: [...byProduct.values()].reduce((s, g) => s + g.lines.reduce((a, i) => a + lineTotal(i), 0), 0),
+      }));
   }, [items]);
 
+  const effectiveActiveCategory = groupedCategories.some((g) => g.category === activeCategory) ? activeCategory : '';
+  const visibleGroups = useMemo(
+    () => (effectiveActiveCategory ? groupedCategories.filter((g) => g.category === effectiveActiveCategory) : groupedCategories),
+    [groupedCategories, effectiveActiveCategory]
+  );
+
+  const unitCount = items.length;
   const subtotal = items.reduce((s, i) => s + lineTotal(i), 0);
   const discount = (subtotal * Number(closeForm.discountPercent || 0)) / 100;
   const total = subtotal - discount;
 
-  const startComposer = (product) => {
-    setComposer({ product, quantity: 1, additions: [], observation: '', addQuery: '' });
-    setQ('');
+  const pendingQty = () => {
+    const n = Math.round(Number(addQty));
+    return Number.isFinite(n) && n >= 1 ? Math.min(n, MAX_UNITS_PER_ADD) : 1;
   };
 
-  const addToOrder = () => {
-    if (!composer) return;
-    const signature = JSON.stringify({
-      productId: composer.product.id,
-      observation: composer.observation,
-      additions: composer.additions.map((a) => [a.additionId, a.name, a.price]).sort(),
-    });
+  const addUnits = (product, count = pendingQty()) => {
+    if (!product) return;
+    const n = Math.max(1, Math.min(Math.round(Number(count) || 1), MAX_UNITS_PER_ADD));
+    const cat = product.category ?? 'Desconocida';
+    setItems((prev) => [...prev, ...Array.from({ length: n }, () => newUnit(product))]);
+    setProductQtyDrafts({});
+    if (activeCategory && activeCategory !== cat) setActiveCategory(cat);
+    setExpandedCategories((c) => ({ ...c, [cat]: true }));
+  };
+
+  const removeUnit = (key) => {
+    setItems((prev) => prev.filter((i) => i.key !== key));
+    setProductQtyDrafts({});
+  };
+
+  const decrementProduct = (productId) => {
     setItems((prev) => {
-      const idx = prev.findIndex((i) => i.signature === signature);
-      if (idx >= 0) {
-        return prev.map((i, n) => (n === idx ? { ...i, quantity: i.quantity + composer.quantity } : i));
-      }
-      return [
-        ...prev,
-        {
-          key: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-          signature,
-          productId: composer.product.id,
-          product: composer.product,
-          category: composer.product.category,
-          quantity: composer.quantity,
-          unitPrice: composer.product.price,
-          additions: composer.additions,
-          observation: composer.observation,
-        },
-      ];
+      const idx = prev.map((i) => i.productId).lastIndexOf(productId);
+      return idx < 0 ? prev : prev.filter((_, n) => n !== idx);
     });
-    setCollapsedCats((c) => ({ ...c, [composer.product.category]: false }));
-    setComposer(null);
+    setProductQtyDrafts({});
+  };
+
+  const setProductQuantity = (productId, raw, product) => {
+    const parsed = Number(raw);
+    const current = items.filter((i) => i.productId === productId);
+    if (raw === '' || !Number.isFinite(parsed)) {
+      setProductQtyDrafts((d) => ({ ...d, [productId]: undefined }));
+      return;
+    }
+    const target = Math.max(0, Math.min(Math.round(parsed), MAX_UNITS_PER_ADD));
+    const base = product ?? current[0]?.product;
+    const cat = current[0]?.category ?? base?.category ?? 'Desconocida';
+    if (target !== current.length && target > current.length && base) {
+      if (activeCategory && activeCategory !== cat) setActiveCategory(cat);
+      setExpandedCategories((c) => ({ ...c, [cat]: true }));
+    }
+    setItems((prev) => {
+      const lines = prev.filter((i) => i.productId === productId);
+      if (target === lines.length) return prev;
+      if (target < lines.length) {
+        const keep = new Set(lines.slice(0, target).map((u) => u.key));
+        return prev.filter((i) => i.productId !== productId || keep.has(i.key));
+      }
+      if (!base) return prev;
+      return [...prev, ...Array.from({ length: target - lines.length }, () => newUnit(base))];
+    });
+    setProductQtyDrafts((d) => ({ ...d, [productId]: String(target) }));
+  };
+
+  const duplicateUnit = (item) => {
+    setItems((prev) => [
+      ...prev,
+      {
+        ...item,
+        key: newUnitKey(),
+        additions: item.additions.map((a) => ({ ...a })),
+      },
+    ]);
+    setProductQtyDrafts({});
+  };
+
+  const selectCategoryChip = (cat) => {
+    setActiveCategory(cat);
+    setExpandedCategories(cat ? { [cat]: true } : {});
+  };
+
+  const selectSearchMatch = (product) => {
+    addUnits(product);
+    setQ('');
+    setAddQty('1');
+    setDropdownOpen(false);
+    setActiveIndex(-1);
     searchRef.current?.focus();
   };
 
-  const changeQty = (key, delta) =>
+  const onSearchKeyDown = (e) => {
+    if (e.key === 'ArrowDown' && matches.length) {
+      e.preventDefault();
+      setDropdownOpen(true);
+      setActiveIndex((i) => (i + 1) % matches.length);
+      return;
+    }
+    if (e.key === 'ArrowUp' && matches.length) {
+      e.preventDefault();
+      setDropdownOpen(true);
+      setActiveIndex((i) => (i <= 0 ? matches.length - 1 : i - 1));
+      return;
+    }
+    if (e.key === 'Escape') {
+      setDropdownOpen(false);
+      setActiveIndex(-1);
+      return;
+    }
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      const exactBarcode = q.trim() && catalogProducts.find((p) => (p.barcode ?? '').toLowerCase() === q.trim().toLowerCase());
+      const target = exactBarcode ?? (activeIndex >= 0 ? matches[activeIndex] : matches.length === 1 ? matches[0] : null);
+      if (target) selectSearchMatch(target);
+    }
+  };
+
+  const onAddQtyKeyDown = (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      const n = String(pendingQty());
+      setAddQty(n);
+      e.currentTarget.select();
+      const term = q.trim().toLowerCase();
+      if (term) {
+        const exactBarcode = catalogProducts.find((p) => (p.barcode ?? '').toLowerCase() === term);
+        const target = exactBarcode ?? (matches.length === 1 ? matches[0] : null);
+        if (target) selectSearchMatch(target);
+      } else {
+        searchRef.current?.focus();
+      }
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      setAddQty('1');
+      e.currentTarget.blur();
+    }
+  };
+
+  const additionMatches = (itemKey) => {
+    const term = additionQueries[itemKey] ?? '';
+    if (!term.trim()) return [];
+    return additions.filter((p) => matchesTerm(p, term)).slice(0, 8);
+  };
+
+  const selectAddition = (itemKey, product, inputEl) => {
     setItems((prev) =>
-      prev
-        .map((i) => (i.key === key ? { ...i, quantity: Math.round((i.quantity + delta) * 1000) / 1000 } : i))
-        .filter((i) => i.quantity > 0)
+      prev.map((x) =>
+        x.key === itemKey
+          ? { ...x, additions: [...x.additions, { additionId: product.id, name: product.name, price: product.price }] }
+          : x
+      )
     );
+    setAdditionQueries((s) => ({ ...s, [itemKey]: '' }));
+    setAdditionOpen((s) => ({ ...s, [itemKey]: false }));
+    setAdditionIndex((s) => ({ ...s, [itemKey]: -1 }));
+    (inputEl ?? additionRefs.current[itemKey])?.focus();
+  };
+
+  const onAdditionKeyDown = (e, itemKey, inputEl) => {
+    const options = additionMatches(itemKey);
+    const active = additionIndex[itemKey] ?? -1;
+    if (e.key === 'ArrowDown' && options.length) {
+      e.preventDefault();
+      setAdditionOpen((s) => ({ ...s, [itemKey]: true }));
+      setAdditionIndex((s) => ({ ...s, [itemKey]: (active + 1) % options.length }));
+      return;
+    }
+    if (e.key === 'ArrowUp' && options.length) {
+      e.preventDefault();
+      setAdditionIndex((s) => ({ ...s, [itemKey]: active <= 0 ? options.length - 1 : active - 1 }));
+      return;
+    }
+    if (e.key === 'Escape') {
+      setAdditionOpen((s) => ({ ...s, [itemKey]: false }));
+      setAdditionIndex((s) => ({ ...s, [itemKey]: -1 }));
+      return;
+    }
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      const target = active >= 0 ? options[active] : options.length === 1 ? options[0] : null;
+      if (target) selectAddition(itemKey, target, inputEl);
+    }
+  };
+
+  const renderUnitDetail = (item) => {
+    if (!expandedUnits[item.key]) return null;
+    const addOptions = additionMatches(item.key);
+    const showAddDropdown = (additionOpen[item.key] ?? false) && (additionQueries[item.key] ?? '').trim().length > 0;
+    return (
+      <div className="mt-2 -mx-1 space-y-2 rounded-2xl bg-surface p-3">
+        {capabilities.usesModifiers && (
+          <>
+            <div className="text-xs font-bold text-muted">Adiciones de esta unidad</div>
+            <div className="relative">
+              <div className="pill flex items-center gap-2 px-3">
+                <Search size={15} className="text-muted shrink-0" />
+                <input
+                  ref={(el) => { additionRefs.current[item.key] = el; }}
+                  role="combobox"
+                  aria-expanded={showAddDropdown}
+                  aria-controls={`add-list-${item.key}`}
+                  aria-autocomplete="list"
+                  value={additionQueries[item.key] ?? ''}
+                  onChange={(e) => {
+                    setAdditionQueries((s) => ({ ...s, [item.key]: e.target.value }));
+                    setAdditionOpen((s) => ({ ...s, [item.key]: true }));
+                    setAdditionIndex((s) => ({ ...s, [item.key]: -1 }));
+                  }}
+                  onBlur={() => setAdditionOpen((s) => ({ ...s, [item.key]: false }))}
+                  onKeyDown={(e) => onAdditionKeyDown(e, item.key, additionRefs.current[item.key])}
+                  placeholder="Buscar adición..."
+                  className="bg-transparent outline-none py-2.5 w-full text-sm"
+                />
+              </div>
+              {showAddDropdown && (
+                <div
+                  id={`add-list-${item.key}`}
+                  role="listbox"
+                  className="card absolute left-0 right-0 top-[calc(100%+4px)] z-40 divide-y divide-line shadow-xl max-h-[40dvh] overflow-y-auto rounded-2xl"
+                >
+                  {addOptions.length === 0 ? (
+                    <p className="p-3 text-xs text-muted text-center">Sin adiciones</p>
+                  ) : (
+                    addOptions.map((p, idx) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        role="option"
+                        aria-selected={idx === (additionIndex[item.key] ?? -1)}
+                        onPointerDown={(e) => e.preventDefault()}
+                        onClick={() => selectAddition(item.key, p, additionRefs.current[item.key])}
+                        className={`w-full touch flex items-center justify-between gap-2 px-3 py-2.5 text-left text-xs font-semibold ${
+                          idx === (additionIndex[item.key] ?? -1) ? 'bg-accent/30' : 'hover:bg-surface2'
+                        }`}
+                      >
+                        <span className="truncate">{p.name}</span>
+                        <span className="shrink-0 text-muted">{money(p.price)}</span>
+                      </button>
+                    ))
+                  )}
+                </div>
+              )}
+            </div>
+            {item.additions.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {item.additions.map((a, idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={() =>
+                      setItems((prev) =>
+                        prev.map((x) =>
+                          x.key === item.key
+                            ? { ...x, additions: x.additions.filter((_, n) => n !== idx) }
+                            : x
+                        )
+                      )
+                    }
+                    className="px-2 py-1 rounded-lg bg-danger/10 text-danger text-[11px]"
+                  >
+                    {a.name} ✕
+                  </button>
+                ))}
+              </div>
+            )}
+          </>
+        )}
+        {capabilities.usesKitchenNotes && (
+          <input
+            value={item.observation ?? ''}
+            onChange={(e) =>
+              setItems((prev) =>
+                prev.map((x) => (x.key === item.key ? { ...x, observation: e.target.value } : x))
+              )
+            }
+            placeholder="Observación de esta unidad..."
+            className="w-full rounded-xl bg-surface2 border border-line px-3 py-2.5 text-xs"
+          />
+        )}
+        <button
+          type="button"
+          onClick={() => duplicateUnit(item)}
+          className="touch w-full rounded-xl bg-surface2 border border-line text-xs font-bold flex items-center justify-center gap-1.5"
+        >
+          <Copy size={14} /> Duplicar esta unidad (con sus adiciones)
+        </button>
+      </div>
+    );
+  };
+
+  const openCash = async (e) => {
+    e.preventDefault();
+    if (opening) return;
+    setOpening(true);
+    setCashError('');
+    try {
+      const res = await fetch('/api/cash-sessions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ openingCash: Number(openingCash || 0) }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error?.message ?? 'No se pudo abrir caja');
+      setCashSession(data.item);
+      setOpeningCash('');
+    } catch (err) {
+      setCashError(err.message);
+    } finally {
+      setOpening(false);
+    }
+  };
 
   const saveOrder = async () => {
     if (!items.length) return;
@@ -201,7 +520,10 @@ export default function PosScreen() {
         body: JSON.stringify(body),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error?.message ?? 'No se pudo guardar la comanda');
+      if (!res.ok) {
+        if (res.status === 409 && /abrir caja/i.test(data.error?.message ?? '')) setCashSession(null);
+        throw new Error(data.error?.message ?? 'No se pudo guardar la comanda');
+      }
       localStorage.setItem(
         'posant:lastClose',
         JSON.stringify({ table: closeForm.table, orderType: closeForm.orderType, gameId: closeForm.gameId })
@@ -210,6 +532,15 @@ export default function PosScreen() {
       setLastSale(savedSale);
       setEditingSaleId(null);
       setItems([]);
+      setProductQtyDrafts({});
+      setActiveCategory('');
+      setExpandedCategories({});
+      setExpandedProducts({});
+      setExpandedUnits({});
+      setAdditionQueries({});
+      setAdditionOpen({});
+      setQ('');
+      setAddQty('1');
       setCloseForm((f) => ({ ...f, generalObservation: '', deliveryAddress: '', discountPercent: 0 }));
       setPay((p) => ({ ...p, cashReceived: String(Math.ceil(savedSale.totalAmount / 1000) * 1000 || '') }));
       setNotice({
@@ -257,6 +588,59 @@ export default function PosScreen() {
   const cashChange =
     pay.paymentType === 'CASH' ? Math.max(0, Number(pay.cashReceived || 0) - Number(lastSale?.totalAmount ?? 0)) : 0;
 
+  // Apertura obligatoria a pantalla completa antes de cualquier venta/comanda.
+  if (cashSession === undefined) {
+    return (
+      <div className="fixed inset-0 z-50 bg-bg flex items-center justify-center p-5">
+        <p className="text-sm text-muted">Verificando caja...</p>
+      </div>
+    );
+  }
+  if (!cashSession) {
+    return (
+      <div className="fixed inset-0 z-50 bg-bg overflow-y-auto flex items-center justify-center p-5">
+        <form onSubmit={openCash} className="card w-full max-w-sm p-6 space-y-5">
+          <div className="w-12 h-12 rounded-2xl bg-accent text-accentink flex items-center justify-center">
+            <Wallet size={24} />
+          </div>
+          <div>
+            <h1 className="text-2xl font-extrabold tracking-tight">Abrir caja</h1>
+            <p className="text-xs text-muted mt-1">
+              Ingresa la base del día para habilitar ventas y comandas.
+            </p>
+          </div>
+          {cashError && (
+            <div className="rounded-2xl bg-danger/10 text-danger px-4 py-3 text-xs">{cashError}</div>
+          )}
+          <div>
+            <label className="block text-xs font-bold text-muted mb-1.5" htmlFor="opening-cash">
+              Base del día (fondo inicial)
+            </label>
+            <input
+              id="opening-cash"
+              type="number"
+              inputMode="numeric"
+              min="0"
+              step="100"
+              autoFocus
+              value={openingCash}
+              onChange={(e) => setOpeningCash(e.target.value)}
+              placeholder="0"
+              className="pill touch w-full px-4 text-xl font-extrabold"
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={opening}
+            className="touch w-full rounded-2xl bg-accent text-accentink font-extrabold disabled:opacity-50"
+          >
+            {opening ? 'Abriendo...' : 'Abrir caja'}
+          </button>
+        </form>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-4">
       {notice && (
@@ -275,63 +659,78 @@ export default function PosScreen() {
         </div>
       )}
 
-      {/* Search-first pill + instant matches (no product grid) */}
-      <div className="space-y-3">
-        <div className="pill flex items-center gap-2 px-4 shadow-sm">
+      {/* 1. Search-first: combobox + cantidad a agregar (crea N unidades independientes) */}
+      <div className="relative">
+        <div className="pill flex items-center gap-2 px-3 shadow-sm">
           <Search size={19} className="text-muted shrink-0" />
           <input
             ref={searchRef}
             autoFocus
+            role="combobox"
+            aria-expanded={showDropdown}
+            aria-controls="pos-search-listbox"
+            aria-autocomplete="list"
             value={q}
-            onChange={(e) => setQ(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && matches.length === 1) startComposer(matches[0]);
+            onChange={(e) => {
+              setQ(e.target.value);
+              setDropdownOpen(true);
+              setActiveIndex(-1);
             }}
+            onFocus={() => q.trim() && setDropdownOpen(true)}
+            onBlur={() => setDropdownOpen(false)}
+            onKeyDown={onSearchKeyDown}
             placeholder="Buscar producto o escanear código..."
-            className="bg-transparent outline-none py-3.5 w-full text-base font-medium"
+            className="bg-transparent outline-none py-3.5 min-w-0 flex-1 text-base font-medium"
           />
+          <div className="flex items-center gap-1 border-l border-line pl-2 shrink-0" title="Unidades a agregar">
+            <span className="text-xs font-bold text-muted">×</span>
+            <input
+              ref={addQtyRef}
+              type="number"
+              inputMode="numeric"
+              min="1"
+              max={MAX_UNITS_PER_ADD}
+              aria-label="Cantidad de unidades a agregar"
+              value={addQty}
+              onFocus={(e) => e.target.select()}
+              onChange={(e) => setAddQty(e.target.value)}
+              onKeyDown={onAddQtyKeyDown}
+              className="w-12 h-11 text-center font-extrabold text-sm bg-transparent outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+            />
+          </div>
           {q && (
-            <button type="button" onClick={() => setQ('')} className="touch rounded-xl text-muted" aria-label="Limpiar">
+            <button
+              type="button"
+              onPointerDown={(e) => e.preventDefault()}
+              onClick={() => { setQ(''); setDropdownOpen(false); searchRef.current?.focus(); }}
+              className="touch rounded-xl text-muted shrink-0"
+              aria-label="Limpiar"
+            >
               <X size={17} />
             </button>
           )}
         </div>
 
-        <div className="flex gap-2 overflow-x-auto pb-1 -mx-3 px-3">
-          <button
-            type="button"
-            onClick={() => setCategory('')}
-            className={`touch shrink-0 px-4 rounded-2xl text-xs font-bold border ${
-              !category ? 'bg-accent text-accentink border-accent' : 'bg-surface border-line'
-            }`}
+        {showDropdown && (
+          <div
+            id="pos-search-listbox"
+            role="listbox"
+            className="card absolute left-0 right-0 top-[calc(100%+6px)] z-40 divide-y divide-line shadow-xl max-h-[55dvh] overflow-y-auto"
           >
-            Todas
-          </button>
-          {categories.map((c) => (
-            <button
-              key={c}
-              type="button"
-              onClick={() => setCategory((cur) => (cur === c ? '' : c))}
-              className={`touch shrink-0 px-4 rounded-2xl text-xs font-bold border ${
-                category === c ? 'bg-accent text-accentink border-accent' : 'bg-surface border-line'
-              }`}
-            >
-              {c}
-            </button>
-          ))}
-        </div>
-
-        {(q || category) && (
-          <div className="card divide-y divide-line overflow-hidden">
             {matches.length === 0 ? (
-              <p className="p-5 text-sm text-muted text-center">Sin coincidencias</p>
+              <p className="p-4 text-sm text-muted text-center">Sin coincidencias</p>
             ) : (
-              matches.slice(0, 12).map((p) => (
+              matches.map((p, idx) => (
                 <button
                   key={p.id}
                   type="button"
-                  onClick={() => startComposer(p)}
-                  className="w-full touch flex items-center justify-between gap-3 px-4 py-3 text-left hover:bg-surface2"
+                  role="option"
+                  aria-selected={idx === activeIndex}
+                  onPointerDown={(e) => e.preventDefault()}
+                  onClick={() => selectSearchMatch(p)}
+                  className={`w-full touch flex items-center justify-between gap-3 px-4 py-3 text-left ${
+                    idx === activeIndex ? 'bg-accent/30' : 'hover:bg-surface2'
+                  }`}
                 >
                   <div className="min-w-0">
                     <div className="font-semibold text-sm truncate">{p.name}</div>
@@ -353,143 +752,163 @@ export default function PosScreen() {
         )}
       </div>
 
-      {/* Vertical order tree: Categoría -> Producto -> Detalle */}
-      <div className="space-y-2">
-        <div className="flex items-center justify-between px-1">
-          <h2 className="font-extrabold text-base flex items-center gap-2">
-            <ShoppingBag size={18} /> Comanda {items.length > 0 && <span className="text-xs text-muted">({items.length})</span>}
-          </h2>
-          {items.length > 0 && (
-            <button type="button" onClick={() => setItems([])} className="text-xs text-danger font-semibold">
-              Vaciar
+      {/* 2. Chips SOLO de categorías con ítems agregados: reemplazan al acordeón y filtran la comanda */}
+      {groupedCategories.length > 0 && (
+        <div className="flex gap-2 overflow-x-auto pb-1 -mx-3 px-3">
+          <button
+            type="button"
+            onClick={() => selectCategoryChip('')}
+            className={`touch shrink-0 px-4 rounded-2xl text-xs font-bold border ${
+              !effectiveActiveCategory ? 'bg-accent text-accentink border-accent' : 'bg-surface border-line'
+            }`}
+          >
+            Todas
+          </button>
+          {groupedCategories.map((g) => (
+            <button
+              key={g.category}
+              type="button"
+              onClick={() => selectCategoryChip(g.category)}
+              className={`touch shrink-0 px-4 rounded-2xl text-xs font-bold border ${
+                effectiveActiveCategory === g.category ? 'bg-accent text-accentink border-accent' : 'bg-surface border-line'
+              }`}
+            >
+              {g.category}
             </button>
-          )}
+          ))}
         </div>
+      )}
 
-        {grouped.map(([cat, catItems]) => {
-          const catClosed = !!collapsedCats[cat];
-          const catTotal = catItems.reduce((s, i) => s + lineTotal(i), 0);
+      {/* 3. Acordeón = SOLO ítems agregados: categoría > producto global > una fila por unidad */}
+      <div className="space-y-2">
+        {visibleGroups.length === 0 && (
+          <div className="card p-4 text-xs text-muted">
+            {effectiveActiveCategory
+              ? `Aún no hay ítems en ${effectiveActiveCategory}. Busca un producto arriba para agregar.`
+              : 'Busca un producto arriba para empezar la comanda'}
+          </div>
+        )}
+        {visibleGroups.map((group) => {
+          const catOpen = !!expandedCategories[group.category];
+          const hasAddDropdown = group.products.some((g) =>
+            g.lines.some((u) => (additionOpen[u.key] ?? false) && (additionQueries[u.key] ?? '').trim().length > 0)
+          );
           return (
-            <div key={cat} className="card overflow-hidden">
+            <div key={group.category} className={`card relative ${hasAddDropdown ? 'z-40' : ''}`}>
               <button
                 type="button"
-                onClick={() => setCollapsedCats((c) => ({ ...c, [cat]: !c[cat] }))}
-                className="w-full touch flex items-center justify-between px-4 py-3.5 text-left"
+                onClick={() => setExpandedCategories((c) => ({ ...c, [group.category]: !c[group.category] }))}
+                className={`w-full touch flex items-center justify-between gap-2 px-4 py-3.5 text-left rounded-t-[1.5rem] ${
+                  catOpen ? '' : 'rounded-b-[1.5rem]'
+                }`}
+                aria-expanded={catOpen}
               >
-                <div className="flex items-center gap-2 font-bold text-sm">
-                  {catClosed ? <ChevronRight size={17} /> : <ChevronDown size={17} />}
-                  {cat}
+                <div className="flex items-center gap-2 font-bold text-sm min-w-0">
+                  {catOpen ? <ChevronDown size={17} className="shrink-0" /> : <ChevronRight size={17} className="shrink-0" />}
+                  <span className="truncate">{group.category}</span>
+                  <span className="text-[11px] text-muted shrink-0">×{group.count}</span>
                 </div>
-                <span className="text-sm font-bold">{money(catTotal)}</span>
+                <span className="text-sm font-bold shrink-0">{money(group.total)}</span>
               </button>
-              {!catClosed && (
-                <div className="border-t border-line divide-y divide-line">
-                  {catItems.map((item) => {
-                    const expanded = !!openProducts[item.key];
+
+              {catOpen && (
+                <div className="border-t border-line divide-y divide-line rounded-b-[1.5rem]">
+                  {group.products.map((g) => {
+                    const prodOpen = !!expandedProducts[g.productId];
+                    const prodTotal = g.lines.reduce((s, u) => s + lineTotal(u), 0);
                     return (
-                      <div key={item.key} className="px-3 py-2.5">
-                        <div className="flex items-center gap-2">
+                      <div key={g.productId}>
+                        <div className="flex items-center gap-1 px-2 py-1">
                           <button
                             type="button"
-                            onClick={() => setOpenProducts((o) => ({ ...o, [item.key]: !o[item.key] }))}
-                            className="touch rounded-xl flex items-center justify-center text-muted"
-                            aria-label="Ver detalle"
+                            onClick={() => setExpandedProducts((p) => ({ ...p, [g.productId]: !p[g.productId] }))}
+                            className="touch flex-1 min-w-0 flex items-center gap-2 text-left rounded-xl px-1"
+                            aria-expanded={prodOpen}
                           >
-                            {expanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+                            {prodOpen ? <ChevronDown size={16} className="shrink-0" /> : <ChevronRight size={16} className="shrink-0" />}
+                            <span className="min-w-0 flex-1">
+                              <span className="block font-semibold text-sm truncate">{g.product?.name}</span>
+                              <span className="block text-[11px] font-bold">{money(prodTotal)}</span>
+                            </span>
                           </button>
-                          <div className="min-w-0 flex-1">
-                            <div className="font-semibold text-sm truncate">{item.product?.name}</div>
-                            <div className="text-[11px] text-muted">
-                              {item.additions.map((a) => `+ ${a.name}`).join(', ')}
-                              {item.observation ? ` · “${item.observation}”` : ''}
-                            </div>
-                          </div>
                           <div className="flex items-center gap-1 shrink-0">
                             <button
                               type="button"
-                              onClick={() => changeQty(item.key, -1)}
-                              className="touch rounded-xl bg-surface2 flex items-center justify-center"
-                              aria-label="Restar"
+                              onClick={() => decrementProduct(g.productId)}
+                              className="touch rounded-xl flex items-center justify-center text-danger"
+                              aria-label={`Quitar una unidad de ${g.product?.name}`}
                             >
                               <Minus size={16} />
                             </button>
-                            <span className="w-7 text-center font-bold text-sm">{item.quantity}</span>
+                            <input
+                              type="number"
+                              inputMode="numeric"
+                              min="0"
+                              max={MAX_UNITS_PER_ADD}
+                              aria-label={`Cantidad de unidades de ${g.product?.name}`}
+                              value={productQtyDrafts[g.productId] ?? String(g.lines.length)}
+                              onFocus={(e) => e.target.select()}
+                              onChange={(e) => setProductQtyDrafts((d) => ({ ...d, [g.productId]: e.target.value }))}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  setProductQuantity(g.productId, e.currentTarget.value, g.product);
+                                  e.currentTarget.select();
+                                } else if (e.key === 'Escape') {
+                                  e.preventDefault();
+                                  setProductQtyDrafts((d) => ({ ...d, [g.productId]: undefined }));
+                                  e.currentTarget.blur();
+                                }
+                              }}
+                              onBlur={(e) => setProductQuantity(g.productId, e.currentTarget.value, g.product)}
+                              className="w-12 h-11 text-center font-extrabold text-sm bg-surface2 border border-line rounded-xl outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                            />
                             <button
                               type="button"
-                              onClick={() => changeQty(item.key, 1)}
+                              onClick={() => addUnits(g.product, 1)}
                               className="touch rounded-xl bg-accent text-accentink flex items-center justify-center"
-                              aria-label="Sumar"
+                              aria-label={`Agregar una unidad de ${g.product?.name}`}
                             >
                               <Plus size={16} />
                             </button>
                           </div>
-                          <span className="w-20 text-right font-bold text-sm shrink-0">{money(lineTotal(item))}</span>
                         </div>
 
-                        {expanded && (
-                          <div className="mt-3 ml-8 space-y-2 rounded-2xl bg-surface2 p-3">
-                            {capabilities.usesModifiers && (
-                              <>
-                                <div className="text-xs font-bold text-muted">Adiciones</div>
-                                <div className="flex flex-wrap gap-1.5">
-                                  {products
-                                    .filter((p) => p.id !== item.productId)
-                                    .slice(0, 12)
-                                    .map((p) => (
-                                      <button
-                                        key={p.id}
-                                        type="button"
-                                        onClick={() =>
-                                          setItems((prev) =>
-                                            prev.map((x) =>
-                                              x.key === item.key
-                                                ? { ...x, additions: [...x.additions, { additionId: p.id, name: p.name, price: p.price }] }
-                                                : x
-                                            )
-                                          )
-                                        }
-                                        className="touch px-3 rounded-xl bg-surface border border-line text-xs font-medium"
-                                      >
-                                        + {p.name}
-                                      </button>
-                                    ))}
-                                </div>
-                                {item.additions.length > 0 && (
-                                  <div className="flex flex-wrap gap-1.5">
-                                    {item.additions.map((a, idx) => (
-                                      <button
-                                        key={idx}
-                                        type="button"
-                                        onClick={() =>
-                                          setItems((prev) =>
-                                            prev.map((x) =>
-                                              x.key === item.key
-                                                ? { ...x, additions: x.additions.filter((_, n) => n !== idx) }
-                                                : x
-                                            )
-                                          )
-                                        }
-                                        className="px-2 py-1 rounded-lg bg-danger/10 text-danger text-[11px]"
-                                      >
-                                        {a.name} ✕
-                                      </button>
-                                    ))}
+                        {prodOpen && (
+                          <div className="px-2 pb-2 space-y-1.5">
+                            {g.lines.map((unit, idx) => {
+                              const unitOpen = !!expandedUnits[unit.key];
+                              return (
+                                <div key={unit.key} className="rounded-2xl bg-surface2 p-2">
+                                  <div className="flex items-center gap-1">
+                                    <button
+                                      type="button"
+                                      onClick={() => removeUnit(unit.key)}
+                                      className="touch rounded-xl flex items-center justify-center text-danger shrink-0"
+                                      aria-label={`Quitar unidad ${idx + 1} de ${g.product?.name}`}
+                                    >
+                                      <Minus size={16} />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setExpandedUnits((u) => ({ ...u, [unit.key]: !u[unit.key] }))}
+                                      className="touch flex-1 min-w-0 flex items-center gap-1.5 text-left rounded-xl px-1"
+                                      aria-expanded={unitOpen}
+                                    >
+                                      {unitOpen ? <ChevronDown size={15} className="shrink-0" /> : <ChevronRight size={15} className="shrink-0" />}
+                                      <span className="text-xs font-semibold shrink-0">#{idx + 1}</span>
+                                      <span className="text-[11px] text-muted truncate">
+                                        {unit.additions.map((a) => `+ ${a.name}`).join(', ')}
+                                        {unit.observation ? `${unit.additions.length ? ' · ' : ''}“${unit.observation}”` : ''}
+                                        {!unit.additions.length && !unit.observation ? money(unit.unitPrice) : ''}
+                                      </span>
+                                      <span className="ml-auto text-xs font-bold shrink-0">{money(lineTotal(unit))}</span>
+                                    </button>
                                   </div>
-                                )}
-                              </>
-                            )}
-                            {capabilities.usesKitchenNotes && (
-                              <input
-                                value={item.observation ?? ''}
-                                onChange={(e) =>
-                                  setItems((prev) =>
-                                    prev.map((x) => (x.key === item.key ? { ...x, observation: e.target.value } : x))
-                                  )
-                                }
-                                placeholder="Observación del producto..."
-                                className="w-full rounded-xl bg-surface border border-line px-3 py-2.5 text-xs"
-                              />
-                            )}
+                                  {renderUnitDetail(unit)}
+                                </div>
+                              );
+                            })}
                           </div>
                         )}
                       </div>
@@ -502,7 +921,32 @@ export default function PosScreen() {
         })}
       </div>
 
-      {/* Cierre de comanda (en orden, al final del scroll) */}
+      {/* 4. Barra compacta de totales (sin bloque duplicado de Comanda) */}
+      <div className="card px-4 py-3 flex items-center justify-between gap-2">
+        <div>
+          <div className="text-[11px] text-muted">{unitCount} {unitCount === 1 ? 'unidad' : 'unidades'}</div>
+          <div className="text-xl font-extrabold">{money(total)}</div>
+        </div>
+        {unitCount > 0 && (
+          <button
+            type="button"
+            onClick={() => {
+              setItems([]);
+              setProductQtyDrafts({});
+              setExpandedCategories({});
+              setExpandedProducts({});
+              setExpandedUnits({});
+              setAdditionQueries({});
+              setAdditionOpen({});
+            }}
+            className="text-xs text-danger font-semibold touch"
+          >
+            Vaciar
+          </button>
+        )}
+      </div>
+
+      {/* 5. Cierre de comanda */}
       <div className="card p-4 space-y-3">
         <h3 className="font-extrabold text-sm">Cierre de comanda</h3>
 
@@ -534,7 +978,7 @@ export default function PosScreen() {
 
         <div>
           <label className="block text-xs font-semibold text-muted mb-1">Tipo de pedido</label>
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid grid-cols-2 gap-2">
             {ORDER_TYPES.map((t) => (
               <button
                 key={t.value}
@@ -601,131 +1045,6 @@ export default function PosScreen() {
           <div className="text-[11px] text-muted">Sucursal activa: #{branchId}</div>
         )}
       </div>
-
-      {/* Composer inmediato al seleccionar producto */}
-      {composer && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-end md:items-center justify-center p-0 md:p-4">
-          <div className="bg-surface border border-line w-full md:max-w-md max-h-[92dvh] rounded-t-3xl md:rounded-3xl flex flex-col overflow-hidden">
-            <div className="flex items-center justify-between px-5 py-4 border-b border-line">
-              <div>
-                <div className="font-extrabold">{composer.product.name}</div>
-                <div className="text-xs text-muted">{money(composer.product.price)} · {composer.product.category}</div>
-              </div>
-              <button type="button" onClick={() => setComposer(null)} className="touch rounded-xl" aria-label="Cerrar">
-                <X size={20} />
-              </button>
-            </div>
-            <div className="p-5 space-y-4 overflow-y-auto flex-1">
-              <div className="flex items-center justify-between">
-                <span className="text-sm font-bold">Cantidad</span>
-                <div className="flex items-center gap-3">
-                  <button
-                    type="button"
-                    onClick={() => setComposer((c) => ({ ...c, quantity: Math.max(1, c.quantity - 1) }))}
-                    className="touch rounded-2xl bg-surface2 flex items-center justify-center"
-                    aria-label="Restar"
-                  >
-                    <Minus size={18} />
-                  </button>
-                  <span className="text-xl font-extrabold w-8 text-center">{composer.quantity}</span>
-                  <button
-                    type="button"
-                    onClick={() => setComposer((c) => ({ ...c, quantity: c.quantity + 1 }))}
-                    className="touch rounded-2xl bg-accent text-accentink flex items-center justify-center"
-                    aria-label="Sumar"
-                  >
-                    <Plus size={18} />
-                  </button>
-                </div>
-              </div>
-
-              {capabilities.usesModifiers && (
-                <div className="space-y-2">
-                  <label className="text-xs font-bold text-muted">Adiciones</label>
-                  <div className="pill flex items-center gap-2 px-3">
-                    <Search size={15} className="text-muted" />
-                    <input
-                      value={composer.addQuery}
-                      onChange={(e) => setComposer((c) => ({ ...c, addQuery: e.target.value }))}
-                      placeholder="Buscar adición..."
-                      className="bg-transparent outline-none py-2.5 w-full text-sm"
-                    />
-                  </div>
-                  <div className="flex flex-wrap gap-1.5 max-h-40 overflow-y-auto">
-                    {products
-                      .filter(
-                        (p) =>
-                          p.id !== composer.product.id &&
-                          (!composer.addQuery || p.name.toLowerCase().includes(composer.addQuery.toLowerCase()))
-                      )
-                      .slice(0, 20)
-                      .map((p) => (
-                        <button
-                          key={p.id}
-                          type="button"
-                          onClick={() =>
-                            setComposer((c) => ({
-                              ...c,
-                              additions: [...c.additions, { additionId: p.id, name: p.name, price: p.price }],
-                              addQuery: '',
-                            }))
-                          }
-                          className="touch px-3 rounded-xl bg-surface2 border border-line text-xs font-medium"
-                        >
-                          + {p.name} <span className="text-muted">{money(p.price)}</span>
-                        </button>
-                      ))}
-                  </div>
-                  {composer.additions.length > 0 && (
-                    <div className="flex flex-wrap gap-1.5">
-                      {composer.additions.map((a, idx) => (
-                        <button
-                          key={idx}
-                          type="button"
-                          onClick={() =>
-                            setComposer((c) => ({ ...c, additions: c.additions.filter((_, n) => n !== idx) }))
-                          }
-                          className="px-2.5 py-1.5 rounded-xl bg-accent/40 text-xs font-semibold"
-                        >
-                          {a.name} ✕
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {capabilities.usesKitchenNotes && (
-                <div>
-                  <label className="text-xs font-bold text-muted flex items-center gap-1 mb-1">
-                    <MessageSquare size={13} /> Observación del producto
-                  </label>
-                  <input
-                    value={composer.observation}
-                    onChange={(e) => setComposer((c) => ({ ...c, observation: e.target.value }))}
-                    placeholder="Ej. sin cebolla, bien cocida..."
-                    className="w-full rounded-2xl bg-surface2 border border-line px-4 py-3 text-sm"
-                  />
-                </div>
-              )}
-            </div>
-            <div className="p-4 border-t border-line flex gap-2 pb-[max(1rem,env(safe-area-inset-bottom))]">
-              <button type="button" onClick={() => setComposer(null)} className="touch flex-1 rounded-2xl bg-surface2 font-semibold">
-                Cancelar
-              </button>
-              <button
-                type="button"
-                onClick={addToOrder}
-                className="touch flex-1 rounded-2xl bg-accent text-accentink font-extrabold flex items-center justify-center gap-2"
-              >
-                <Check size={18} /> Anexar · {money(
-                  (composer.product.price + composer.additions.reduce((s, a) => s + a.price, 0)) * composer.quantity
-                )}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* Cobro (flujo dedicado tras Guardar) */}
       {payOpen && lastSale && (

@@ -5,7 +5,6 @@ const DEFAULT_CAPABILITIES = {
   usesKitchenNotes: true,
   usesDeliveryAddress: true,
   usesGames: false,
-  usesCashSession: true,
   usesThermalPrint: true,
   inventoryMode: 'RECIPE_FIRST_ELSE_DIRECT',
 };

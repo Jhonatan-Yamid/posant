@@ -1,8 +1,8 @@
 -- AlterTable
-ALTER TABLE `tenant` ADD COLUMN `createdById` INTEGER NULL;
+ALTER TABLE `Tenant` ADD COLUMN `createdById` INTEGER NULL;
 
 -- AlterTable
-ALTER TABLE `user` MODIFY `tenantId` INTEGER NULL,
+ALTER TABLE `User` MODIFY `tenantId` INTEGER NULL,
     MODIFY `role` ENUM('ADMIN', 'WORKER', 'SUPERADMIN') NOT NULL DEFAULT 'WORKER';
 
 -- AddForeignKey

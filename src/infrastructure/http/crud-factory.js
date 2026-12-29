@@ -11,11 +11,15 @@ function parsePagination(searchParams) {
   return { page, limit, skip: (page - 1) * limit, take: limit };
 }
 
+function nestedCondition(path, condition) {
+  return path.split('.').reduceRight((acc, key) => ({ [key]: acc }), condition);
+}
+
 function buildWhere(ctx, config, searchParams) {
   const where = { tenantId: ctx.tenantId };
   const q = String(searchParams.get('q') || '').trim();
   if (q && config.searchFields?.length) {
-    where.OR = config.searchFields.map((field) => ({ [field]: { contains: q } }));
+    where.OR = config.searchFields.map((field) => nestedCondition(field, { contains: q }));
   }
   for (const [key, value] of searchParams.entries()) {
     if (['q', 'page', 'limit'].includes(key) || value === '' || value === 'all') continue;
@@ -45,7 +49,7 @@ export function createCrudHandlers(config, overrides = {}) {
       return Response.json(await overrides.list(ctx, { where, page, limit, skip, take, searchParams }));
     }
 
-    const [items, total] = await Promise.all([
+    const [rawItems, total] = await Promise.all([
       repo.delegate.findMany({
         where,
         include: config.include,
@@ -55,6 +59,7 @@ export function createCrudHandlers(config, overrides = {}) {
       }),
       repo.delegate.count({ where }),
     ]);
+    const items = config.serialize ? rawItems.map(config.serialize) : rawItems;
     return Response.json({ items, total, page, limit });
   });
 
@@ -63,20 +68,19 @@ export function createCrudHandlers(config, overrides = {}) {
     const body = await req.json().catch(() => {
       throw badRequest('JSON inválido');
     });
-    if (overrides.create) {
-      return Response.json({ item: await overrides.create(ctx, body) }, { status: 201 });
-    }
-    const data = config.schema.parse(body);
-    const item = await repo.create(ctx, { data, include: config.include });
-    return Response.json({ item }, { status: 201 });
+    const created = overrides.create
+      ? await overrides.create(ctx, body)
+      : await repo.create(ctx, { data: config.schema.parse(body), include: config.include });
+    return Response.json({ item: config.serialize ? config.serialize(created) : created }, { status: 201 });
   });
 
   const GET_ONE = withErrorHandling(async (_req, { params }) => {
     const ctx = await guard(config.permissions.read);
     const { id } = await params;
-    if (overrides.getOne) return Response.json({ item: await overrides.getOne(ctx, id) });
-    const item = await repo.findOrThrow(ctx, { id: Number(id) }, { include: config.include });
-    return Response.json({ item });
+    const item = overrides.getOne
+      ? await overrides.getOne(ctx, id)
+      : await repo.findOrThrow(ctx, { id: Number(id) }, { include: config.include });
+    return Response.json({ item: config.serialize ? config.serialize(item) : item });
   });
 
   const PATCH = withErrorHandling(async (req, { params }) => {
@@ -85,12 +89,10 @@ export function createCrudHandlers(config, overrides = {}) {
     const body = await req.json().catch(() => {
       throw badRequest('JSON inválido');
     });
-    if (overrides.update) {
-      return Response.json({ item: await overrides.update(ctx, id, body) });
-    }
-    const data = config.schema.partial().parse(body);
-    const item = await repo.update(ctx, { where: { id: Number(id) }, data, include: config.include });
-    return Response.json({ item });
+    const updated = overrides.update
+      ? await overrides.update(ctx, id, body)
+      : await repo.update(ctx, { where: { id: Number(id) }, data: config.schema.partial().parse(body), include: config.include });
+    return Response.json({ item: config.serialize ? config.serialize(updated) : updated });
   });
 
   const DELETE = withErrorHandling(async (_req, { params }) => {

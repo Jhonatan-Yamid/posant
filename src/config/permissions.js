@@ -17,6 +17,11 @@ export const PERMISSIONS = {
   'sales:delete': ['ADMIN'],
   'sales:void': ['ADMIN'],
 
+  'categories:read': ['ADMIN'],
+  'categories:create': ['ADMIN'],
+  'categories:update': ['ADMIN'],
+  'categories:delete': ['ADMIN'],
+
   'products:read': ['ADMIN'],
   'products:create': ['ADMIN'],
   'products:update': ['ADMIN'],
@@ -43,9 +48,7 @@ export const PERMISSIONS = {
   'pricing:update': ['ADMIN'],
   'pricing:publish': ['ADMIN'],
 
-  'cash:read': ['ADMIN'],
   'cash:open': ['ADMIN', 'WORKER'],
-  'cash:close': ['ADMIN'],
 
   'reports:read': ['ADMIN'],
   'settings:read': ['ADMIN', 'WORKER'],
@@ -70,12 +73,12 @@ export function can(role, permission) {
 
 export const NAV_ITEMS = [
   { href: '/pos', label: 'Ventas', icon: 'ShoppingBag', permission: 'sales:create', tab: true },
-  { href: '/cash', label: 'Caja', icon: 'Wallet', permission: 'cash:read', tab: true },
   { href: '/inventory', label: 'Inventario', icon: 'Boxes', permission: 'inventory:read', tab: true },
   { href: '/more', label: 'Más', icon: 'LayoutGrid', permission: 'settings:read', tab: true },
 ];
 
 export const MORE_ITEMS = [
+  { href: '/categories', label: 'Categorías', icon: 'Tags', permission: 'categories:read' },
   { href: '/products', label: 'Productos', icon: 'Package', permission: 'products:read' },
   { href: '/ingredients', label: 'Ingredientes', icon: 'Leaf', permission: 'ingredients:read' },
   { href: '/providers', label: 'Proveedores', icon: 'Truck', permission: 'providers:read' },

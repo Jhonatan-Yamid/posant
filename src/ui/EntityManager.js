@@ -4,6 +4,12 @@ import { useCallback, useEffect, useState } from 'react';
 import GenericDataTable from '@/ui/data-table/GenericDataTable';
 import GenericFormModal from '@/ui/form-modal/GenericFormModal';
 
+const DYNAMIC_OPTION_ENDPOINTS = {
+  categoryId: '/api/categories',
+  providerId: '/api/providers',
+  defaultBranchId: '/api/branches',
+};
+
 export default function EntityManager({ entity, permissions, optionSets = {}, extraPanel, extra, onRowClick }) {
   const [items, setItems] = useState([]);
   const [total, setTotal] = useState(0);
@@ -30,6 +36,10 @@ export default function EntityManager({ entity, permissions, optionSets = {}, ex
     Promise.resolve().then(() => { load(); });
   }, [load]);
 
+  const dynamicFields = Object.keys(DYNAMIC_OPTION_ENDPOINTS)
+    .filter((field) => optionSets[field] === 'dynamic')
+    .join(',');
+
   useEffect(() => {
     if (extraPanel?.enabled) {
       fetch('/api/ingredients?limit=200')
@@ -42,29 +52,18 @@ export default function EntityManager({ entity, permissions, optionSets = {}, ex
         )
         .catch(() => {});
     }
-    if (optionSets.providerId === 'dynamic') {
-      fetch('/api/providers?limit=200')
+    for (const field of dynamicFields.split(',').filter(Boolean)) {
+      fetch(`${DYNAMIC_OPTION_ENDPOINTS[field]}?limit=200`)
         .then((r) => r.json())
         .then((d) =>
           setExtraOptions((prev) => ({
             ...prev,
-            providerId: (d.items ?? []).map((p) => ({ value: p.id, label: p.name })),
+            [field]: (d.items ?? []).map((o) => ({ value: o.id, label: o.name })),
           }))
         )
         .catch(() => {});
     }
-    if (optionSets.defaultBranchId === 'dynamic') {
-      fetch('/api/branches?limit=200')
-        .then((r) => r.json())
-        .then((d) =>
-          setExtraOptions((prev) => ({
-            ...prev,
-            defaultBranchId: (d.items ?? []).map((b) => ({ value: b.id, label: b.name })),
-          }))
-        )
-        .catch(() => {});
-    }
-  }, [extraPanel?.enabled, optionSets.providerId, optionSets.defaultBranchId]);
+  }, [extraPanel?.enabled, dynamicFields]);
 
   const handleSubmit = async (payload, initial) => {
     setSaving(true);

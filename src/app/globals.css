@@ -82,6 +82,19 @@ button:focus-visible {
   outline-offset: 2px;
 }
 
+/* El foco de las píldoras sigue su radio (9999px) en vez de dibujar un cuadrado interno */
+.pill:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.pill input:focus-visible,
+.pill select:focus-visible,
+.pill textarea:focus-visible,
+.pill button:focus-visible {
+  outline: none;
+}
+
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;

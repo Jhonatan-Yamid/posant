@@ -2,13 +2,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { can, PERMISSIONS } from '@/config/permissions';
-import { userSchema, branchSchema, platformTenantSchema } from '@/config/schemas';
+import { userSchema, branchSchema, categorySchema, productSchema, platformTenantSchema } from '@/config/schemas';
 import CapabilityRegistry from '@/modules/registry/capability-registry';
 import { getInventoryStrategy } from '@/modules/strategies/inventory';
 import { applyStockChanges } from '@/core/inventory/stock-policy';
 import { calculateChange, calculateSaleTotals, splitPayments } from '@/core/sales/pricing';
+import { ORDER_TYPES } from '@/core/sales/order-types';
 import { formatTicket, buildWhatsAppLink } from '@/infrastructure/printers/thermal';
 import { enforceTenantScope, runWithTenant } from '@/infrastructure/db/prisma/tenant-guard';
+import { accentInkFor } from '@/lib/theme';
+import { businessDayStart, businessDayKey, movingAverage, variationPercent } from '@/lib/business-day';
 
 const ctx = {
   tenantId: 1,
@@ -29,9 +32,11 @@ test('RBAC: WORKER solo inventario + ventas/impresión/compartir', () => {
   assert.equal(can('WORKER', 'sales:delete'), false);
   assert.equal(can('WORKER', 'sales:totals'), false);
   assert.equal(can('WORKER', 'sales:discount'), false);
-  assert.equal(can('WORKER', 'cash:close'), false);
+  assert.equal('cash:close' in PERMISSIONS, false, 'No existe cierre manual de caja');
+  assert.equal('cash:read' in PERMISSIONS, false, 'No existe historial/pantalla de caja');
+  assert.equal(can('WORKER', 'cash:open'), true);
 
-  for (const permission of ['inventory:read', 'inventory:adjust', 'sales:create', 'sales:update', 'sales:pay', 'sales:print', 'sales:share']) {
+  for (const permission of ['inventory:read', 'inventory:adjust', 'sales:create', 'sales:update', 'sales:pay', 'sales:print', 'sales:share', 'cash:open']) {
     assert.equal(can('WORKER', permission), true, permission);
   }
   for (const permission of Object.keys(PERMISSIONS)) {
@@ -42,6 +47,10 @@ test('RBAC: WORKER solo inventario + ventas/impresión/compartir', () => {
   assert.equal(can('WORKER', 'users:create'), false);
   assert.equal(can('WORKER', 'branches:read'), false);
   assert.equal(can('WORKER', 'branches:create'), false);
+  for (const permission of ['categories:read', 'categories:create', 'categories:update', 'categories:delete']) {
+    assert.equal(can('WORKER', permission), false, permission);
+    assert.equal(can('ADMIN', permission), true, permission);
+  }
 });
 
 // 1b. Esquemas de alta de usuarios, sucursales y tenants de plataforma
@@ -59,6 +68,26 @@ test('Esquemas bloquean escalada de roles y validan datos de alta', () => {
   assert.throws(() => platformTenantSchema.parse({
     slug: 'slug inválido', name: 'X', adminEmail: 'a@x.com', adminUsername: 'a', adminPassword: 'clave123',
   }));
+});
+
+// 1c. Categorías normalizadas y producto con categoryId obligatorio
+test('Esquemas de categoría y producto normalizan y exigen FK de categoría', () => {
+  assert.deepEqual(categorySchema.parse({ name: '  Hamburguesas  ' }), {
+    name: 'Hamburguesas', isAddition: false, isActive: true,
+  });
+  assert.equal(categorySchema.parse({ name: 'Adiciones', isAddition: true }).isAddition, true);
+  assert.throws(() => categorySchema.parse({ name: '   ' }));
+  assert.throws(() => categorySchema.parse({ name: 'Extras', unknown: 1 }));
+  assert.throws(() => productSchema.parse({ name: 'Pan', price: 1000, category: 'Hamburguesas' }));
+  assert.equal(
+    productSchema.parse({ name: 'Pan', price: 1000, categoryId: 3 }).categoryId,
+    3
+  );
+});
+
+// 1d. SPEC-0003: tipo de pedido Mixto válido en el contrato de ventas
+test('ORDER_TYPES incluye MIXED como tipo de pedido válido', () => {
+  assert.deepEqual(ORDER_TYPES, ['DINE_IN', 'TAKEAWAY', 'DELIVERY', 'MIXED']);
 });
 
 // 2. CapabilityRegistry: único punto de resolución por perfil + overrides
@@ -236,6 +265,17 @@ test('Tenant guard inyecta/valida tenantId y bloquea acceso cruzado', () => {
     const injected = enforceTenantScope('Product', 'findMany', { where: { name: 'Cerveza' } });
     assert.equal(injected.where.tenantId, 4);
 
+    const categoryInjected = enforceTenantScope('Category', 'create', { data: { tenantId: 4, name: 'Adiciones' } });
+    assert.equal(categoryInjected.data.tenantId, 4);
+    assert.throws(
+      () => enforceTenantScope('Category', 'create', { data: { name: 'Adiciones' } }),
+      /Creación sin ámbito de empresa/
+    );
+    assert.throws(
+      () => enforceTenantScope('Category', 'findMany', { where: { tenantId: 5 } }),
+      /Acceso entre empresas bloqueado/
+    );
+
     const branchInjected = enforceTenantScope('Sale', 'findMany', { where: {} });
     assert.equal(branchInjected.where.tenantId, 4);
     assert.equal(branchInjected.where.branchId, 9);
@@ -273,4 +313,32 @@ test('Ticket y enlace WhatsApp incluyen total y cambio', () => {
   assert.match(text, /Cambio: \$11500/);
   const url = buildWhatsAppLink({ sale, products: [], branch: {}, tenant: {}, phone: '+57 300 111 2222' });
   assert.ok(url.startsWith('https://wa.me/573001112222?text='));
+});
+
+// 9. SPEC-0005: contraste del texto sobre el color de acento
+test('accentInkFor elige tinta legible según luminancia del acento', () => {
+  assert.equal(accentInkFor('#FEDB71'), '#140F1F');
+  assert.equal(accentInkFor('#FFFFFF'), '#140F1F');
+  assert.equal(accentInkFor('#2563EB'), '#FFFFFF');
+  assert.equal(accentInkFor('#6D4C41'), '#FFFFFF');
+  assert.equal(accentInkFor('#140F1F'), '#FFFFFF');
+  assert.equal(accentInkFor('invalido'), '#140F1F');
+});
+
+// 10. SPEC-0006: día operativo 05:00–05:00, promedios móviles y variación
+test('Día operativo 05:00–05:00 asigna madrugada al día anterior', () => {
+  const before5 = new Date(2026, 11, 28, 3, 30);
+  const after5 = new Date(2026, 11, 28, 5, 0);
+  assert.equal(businessDayKey(before5), '2026-12-27');
+  assert.equal(businessDayKey(after5), '2026-12-28');
+  assert.equal(businessDayStart(before5).getHours(), 5);
+  assert.equal(businessDayStart(before5).getDate(), 27);
+});
+
+test('Promedio móvil con ventanas 3/7/14 y variación sin división por cero', () => {
+  assert.deepEqual(movingAverage([10, 20, 30, 40], 3), [null, null, 20, 30]);
+  assert.equal(variationPercent(120, 100), 20);
+  assert.equal(variationPercent(80, 100), -20);
+  assert.equal(variationPercent(100, 0), null);
+  assert.equal(variationPercent(null, 100), null);
 });

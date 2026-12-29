@@ -11,7 +11,8 @@
     "test:integration": "node tests/integration.mjs",
     "test:smoke": "node tests/smoke.mjs",
     "db:migrate": "prisma migrate dev --schema prisma/schema.prisma",
-    "db:seed": "prisma db seed"
+    "db:seed": "prisma db seed",
+    "cash:close-due": "node --import ./tests/register-alias.mjs scripts/close-due-cash.mjs"
   },
   "prisma": {
     "seed": "node prisma/seed.js"

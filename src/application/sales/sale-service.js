@@ -3,6 +3,8 @@ import prisma from '@/infrastructure/db/prisma/client';
 import { badRequest, conflict, notFound } from '@/core/errors';
 import { requirePermission } from '@/core/tenancy/context';
 import { calculateChange, calculateSaleTotals, roundMoney, splitPayments } from '@/core/sales/pricing';
+import { ORDER_TYPES } from '@/core/sales/order-types';
+import { expectedTotalsFromSales } from '@/core/cash/expected-totals';
 import { buildSalePipeline } from '@/modules/pipelines/sale-pipeline';
 
 const additionSchema = z.object({
@@ -23,7 +25,7 @@ export const saleSchema = z.object({
   items: z.array(itemSchema).min(1, 'Agregue al menos un producto'),
   gameId: z.number().int().positive().nullable().optional(),
   table: z.string().max(40).optional(),
-  orderType: z.enum(['DINE_IN', 'TAKEAWAY', 'DELIVERY']).default('DINE_IN'),
+  orderType: z.enum(ORDER_TYPES).default('DINE_IN'),
   deliveryAddress: z.string().max(300).nullable().optional(),
   generalObservation: z.string().max(1000).nullable().optional(),
   discountPercent: z.number().min(0).max(100).default(0),
@@ -117,12 +119,13 @@ export async function createSale(ctx, rawInput) {
       channel: data.channel,
     });
     const session = await activeSession(tx, ctx);
+    if (!session) throw conflict('Debe abrir caja antes de crear ventas');
 
     const sale = await tx.sale.create({
       data: {
         tenantId: ctx.tenantId,
         branchId: ctx.branchId,
-        cashSessionId: session?.id ?? null,
+        cashSessionId: session.id,
         userId: ctx.userId,
         gameId: data.gameId ?? null,
         status: data.payNow ? 'PAID' : 'OPEN',
@@ -353,29 +356,16 @@ export async function recalculateCashSession(tx, ctx, sessionId) {
     include: { payments: true },
   });
 
-  let cash = session.openingCash;
-  let card = 0;
-  let trans = 0;
-  for (const s of paidSales) {
-    if (s.payments.length > 0) {
-      for (const p of s.payments) {
-        if (p.method === 'CASH') cash += p.amount;
-        else if (p.method === 'CARD') card += p.amount;
-        else if (p.method === 'TRANSFER') trans += p.amount;
-      }
-    } else if (s.paymentType === 'CASH') cash += s.totalAmount;
-    else if (s.paymentType === 'CARD') card += s.totalAmount;
-    else if (s.paymentType === 'TRANSFER') trans += s.totalAmount;
-  }
+  const { expectedCash, expectedCard, expectedTrans } = expectedTotalsFromSales(session.openingCash, paidSales);
 
   return tx.cashRegisterSession.update({
-    where: { id: sessionId },
+    where: { id: sessionId, tenantId: ctx.tenantId },
     data: {
-      expectedCash: roundMoney(cash),
-      expectedCard: roundMoney(card),
-      expectedTrans: roundMoney(trans),
+      expectedCash,
+      expectedCard,
+      expectedTrans,
       ...(session.declaredCash != null
-        ? { differenceCash: roundMoney(Number(session.declaredCash) - cash) }
+        ? { differenceCash: roundMoney(Number(session.declaredCash) - expectedCash) }
         : {}),
     },
   });
@@ -439,14 +429,14 @@ export async function listSales(ctx, { date, from, to, status, page = 1, limit =
   }
   const take = Math.min(Math.max(Number(limit) || 50, 1), 200);
   const skip = (Math.max(Number(page) || 1, 1) - 1) * take;
-  const [items, total] = await Promise.all([
+  const [rawItems, total] = await Promise.all([
     prisma.sale.findMany({
       where,
       orderBy: { createdAt: 'desc' },
       skip,
       take,
       include: {
-        products: { include: { additions: true, product: { select: { id: true, name: true, category: true, barcode: true } } } },
+        products: { include: { additions: true, product: { select: { id: true, name: true, barcode: true, category: { select: { name: true } } } } } },
         payments: true,
         game: true,
         user: { select: { id: true, username: true } },
@@ -454,7 +444,17 @@ export async function listSales(ctx, { date, from, to, status, page = 1, limit =
     }),
     prisma.sale.count({ where }),
   ]);
-  return { items, total, page: Number(page) || 1, limit: take };
+  return { items: rawItems.map(flattenSaleCategories), total, page: Number(page) || 1, limit: take };
+}
+
+function flattenSaleCategories(sale) {
+  return {
+    ...sale,
+    products: sale.products.map((sp) => ({
+      ...sp,
+      product: { ...sp.product, category: sp.product?.category?.name ?? 'Desconocida' },
+    })),
+  };
 }
 
 export async function getSale(ctx, id) {
@@ -462,7 +462,7 @@ export async function getSale(ctx, id) {
   const sale = await prisma.sale.findFirst({
     where: { id: Number(id), tenantId: ctx.tenantId, branchId: ctx.branchId },
     include: {
-      products: { include: { additions: true, product: { select: { id: true, name: true, category: true, barcode: true } } } },
+      products: { include: { additions: true, product: { select: { id: true, name: true, barcode: true, category: { select: { name: true } } } } } },
       payments: true,
       game: true,
       user: { select: { id: true, username: true } },
@@ -470,5 +470,5 @@ export async function getSale(ctx, id) {
     },
   });
   if (!sale) throw notFound('Venta no encontrada');
-  return sale;
+  return flattenSaleCategories(sale);
 }

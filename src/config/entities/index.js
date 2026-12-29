@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { productSchema, ingredientSchema, userSchema, branchSchema } from '@/config/schemas';
+import { productSchema, categorySchema, ingredientSchema, userSchema, branchSchema } from '@/config/schemas';
 
 const moneyField = (name, label, required = true) => ({
   name,
@@ -11,7 +11,7 @@ const moneyField = (name, label, required = true) => ({
 
 const commonProductFields = [
   { name: 'name', label: 'Nombre', type: 'text', required: true },
-  { name: 'category', label: 'Categoría', type: 'text', required: true, default: 'Desconocida' },
+  { name: 'categoryId', label: 'Categoría', type: 'select', required: true },
   { name: 'barcode', label: 'Código de barras', type: 'text' },
   moneyField('price', 'Precio normal'),
   moneyField('rappiPrice', 'Precio Rappi', false),
@@ -23,6 +23,32 @@ const commonProductFields = [
 ];
 
 export const ENTITIES = {
+  categories: {
+    resource: 'categories',
+    model: 'Category',
+    title: 'Categorías',
+    singular: 'Categoría',
+    apiPath: '/api/categories',
+    permissions: {
+      read: 'categories:read',
+      create: 'categories:create',
+      update: 'categories:update',
+      delete: 'categories:delete',
+    },
+    searchFields: ['name'],
+    defaultOrder: { name: 'asc' },
+    schema: categorySchema,
+    columns: [
+      { key: 'name', label: 'Categoría', primary: true, badge: true },
+      { key: 'isAddition', label: '¿Adición?' },
+      { key: 'isActive', label: 'Activa' },
+    ],
+    fields: [
+      { name: 'name', label: 'Nombre', type: 'text', required: true },
+      { name: 'isAddition', label: 'Es categoría de adiciones', type: 'boolean', default: false },
+      { name: 'isActive', label: 'Activa', type: 'boolean', default: true },
+    ],
+  },
   products: {
     resource: 'products',
     model: 'Product',
@@ -35,9 +61,10 @@ export const ENTITIES = {
       update: 'products:update',
       delete: 'products:delete',
     },
-    searchFields: ['name', 'barcode', 'category'],
-    include: { ingredients: { include: { ingredient: true } } },
+    searchFields: ['name', 'barcode', 'category.name'],
+    include: { category: true, ingredients: { include: { ingredient: true } } },
     schema: productSchema,
+    serialize: (p) => ({ ...p, category: p.category?.name ?? 'Desconocida' }),
     columns: [
       { key: 'name', label: 'Nombre', primary: true },
       { key: 'category', label: 'Categoría', badge: true },

@@ -5,21 +5,29 @@ import prisma from '@/infrastructure/db/prisma/client';
 // Read-only catalog for POS operation (both ADMIN and WORKER).
 export const GET = withErrorHandling(async (req) => {
   const ctx = await guard('sales:create');
-  const q = String(new URL(req.url).searchParams.get('q') ?? '').trim();
+  const { searchParams } = new URL(req.url);
+  const q = String(searchParams.get('q') ?? '').trim();
+  const take = Math.min(Math.max(Number(searchParams.get('limit') || 1000) || 1000, 1), 1000);
   const where = {
     tenantId: ctx.tenantId,
     isActive: true,
-    ...(q ? { OR: [{ name: { contains: q } }, { barcode: { contains: q } }, { category: { contains: q } }] } : {}),
+    ...(q ? { OR: [{ name: { contains: q } }, { barcode: { contains: q } }, { category: { name: { contains: q } } }] } : {}),
   };
-  const products = await prisma.product.findMany({
+  const raw = await prisma.product.findMany({
     where,
     select: {
       id: true, name: true, price: true, rappiPrice: true, stock: true, minStock: true,
-      typeUnity: true, barcode: true, category: true,
+      typeUnity: true, barcode: true, categoryId: true,
+      category: { select: { name: true, isAddition: true } },
       ingredients: { select: { ingredientId: true, quantity: true } },
     },
-    orderBy: [{ category: 'asc' }, { name: 'asc' }],
-    take: 500,
+    orderBy: [{ category: { name: 'asc' } }, { name: 'asc' }],
+    take,
   });
-  return Response.json({ items: products });
+  const items = raw.map(({ category, ...p }) => ({
+    ...p,
+    category: category?.name ?? 'Desconocida',
+    isAddition: Boolean(category?.isAddition),
+  }));
+  return Response.json({ items });
 });
