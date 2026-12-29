@@ -1,25 +1,133 @@
-// Día operativo 05:00–05:00: las ventas de madrugada pertenecen al día anterior.
+// Día operativo 05:00–05:00 en APP_TIMEZONE (default America/Bogota): las ventas de madrugada
+// pertenecen al día anterior. Nunca usa la zona horaria local del proceso/servidor (Vercel = UTC).
 export const BUSINESS_DAY_START_HOUR = 5;
+export const DEFAULT_APP_TIMEZONE = 'America/Bogota';
 
-export const localDateKey = (date) =>
-  `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+const DATE_KEY_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+const formatterCache = new Map();
+
+export const appTimeZone = () => process.env.APP_TIMEZONE || DEFAULT_APP_TIMEZONE;
+
+function getFormatter(timeZone) {
+  let fmt = formatterCache.get(timeZone);
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat('en-US', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hourCycle: 'h23',
+    });
+    formatterCache.set(timeZone, fmt);
+  }
+  return fmt;
+}
+
+function zonedParts(date, timeZone = appTimeZone()) {
+  const d = date instanceof Date ? date : new Date(date);
+  const parts = {};
+  for (const p of getFormatter(timeZone).formatToParts(d)) {
+    if (p.type !== 'literal') parts[p.type] = Number(p.value);
+  }
+  return {
+    year: parts.year,
+    month: parts.month,
+    day: parts.day,
+    hour: parts.hour === 24 ? 0 : parts.hour,
+    minute: parts.minute,
+    second: parts.second,
+  };
+}
+
+function offsetMsAt(instant, timeZone) {
+  const { year, month, day, hour, minute, second } = zonedParts(instant, timeZone);
+  const wallAsUtc = Date.UTC(year, month - 1, day, hour, minute, second);
+  return wallAsUtc - Math.floor(instant.getTime() / 1000) * 1000;
+}
+
+export function zonedDateTimeToUtc(
+  { year, month, day, hour = 0, minute = 0, second = 0, millisecond = 0 },
+  timeZone = appTimeZone()
+) {
+  const wallAsUtc = Date.UTC(year, month - 1, day, hour, minute, second, millisecond);
+  let ts = wallAsUtc - offsetMsAt(new Date(wallAsUtc), timeZone);
+  ts = wallAsUtc - offsetMsAt(new Date(ts), timeZone);
+  return new Date(ts);
+}
+
+export const formatDateKey = (year, month, day) =>
+  `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+
+export const isDateKey = (value) => {
+  if (typeof value !== 'string') return false;
+  const m = DATE_KEY_RE.exec(value);
+  if (!m) return false;
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  if (month < 1 || month > 12 || day < 1 || day > 31) return false;
+  const dt = new Date(Date.UTC(year, month - 1, day));
+  return dt.getUTCFullYear() === year && dt.getUTCMonth() + 1 === month && dt.getUTCDate() === day;
+};
+
+export function parseDateKey(key) {
+  const text = String(key ?? '').slice(0, 10);
+  if (!isDateKey(text)) throw new RangeError(`Fecha inválida (YYYY-MM-DD): ${key}`);
+  const m = DATE_KEY_RE.exec(text);
+  return { year: Number(m[1]), month: Number(m[2]), day: Number(m[3]) };
+}
+
+export const addDaysToKey = (key, days) => {
+  const { year, month, day } = parseDateKey(key);
+  const d = new Date(Date.UTC(year, month - 1, day + Number(days)));
+  return formatDateKey(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate());
+};
+
+export const localDateKey = (date) => {
+  const { year, month, day } = zonedParts(date);
+  return formatDateKey(year, month, day);
+};
 
 export const addDays = (date, days) => {
-  const next = new Date(date.getTime());
-  next.setDate(next.getDate() + days);
-  return next;
+  const d = date instanceof Date ? date : new Date(date);
+  const { year, month, day, hour, minute, second } = zonedParts(d);
+  const { year: y, month: m, day: dd } = parseDateKey(addDaysToKey(formatDateKey(year, month, day), days));
+  return zonedDateTimeToUtc({ year: y, month: m, day: dd, hour, minute, second, millisecond: d.getUTCMilliseconds() });
 };
 
-export const businessDayStart = (date = new Date()) => {
-  const d = date instanceof Date ? new Date(date.getTime()) : new Date(date);
-  if (d.getHours() < BUSINESS_DAY_START_HOUR) d.setDate(d.getDate() - 1);
-  d.setHours(BUSINESS_DAY_START_HOUR, 0, 0, 0);
-  return d;
-};
+export function businessDayKey(date = new Date()) {
+  const { year, month, day, hour } = zonedParts(date);
+  const key = formatDateKey(year, month, day);
+  return hour < BUSINESS_DAY_START_HOUR ? addDaysToKey(key, -1) : key;
+}
 
-export const businessDayEnd = (date = new Date()) => addDays(businessDayStart(date), 1);
+export function businessDayStartFromKey(key) {
+  const { year, month, day } = parseDateKey(key);
+  return zonedDateTimeToUtc({
+    year,
+    month,
+    day,
+    hour: BUSINESS_DAY_START_HOUR,
+    minute: 0,
+    second: 0,
+    millisecond: 0,
+  });
+}
 
-export const businessDayKey = (date = new Date()) => localDateKey(businessDayStart(date));
+export const businessDayStart = (date = new Date()) => businessDayStartFromKey(businessDayKey(date));
+
+export const businessDayEnd = (date = new Date()) =>
+  businessDayStartFromKey(addDaysToKey(businessDayKey(date), 1));
+
+export function businessDayRangeFromKey(key) {
+  const normalized = String(key).slice(0, 10);
+  const start = businessDayStartFromKey(normalized);
+  const endExclusive = businessDayStartFromKey(addDaysToKey(normalized, 1));
+  return { start, endExclusive };
+}
 
 export const movingAverage = (values, windowSize) =>
   values.map((_, index) => {

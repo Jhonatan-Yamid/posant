@@ -1,9 +1,11 @@
 {
+  "$schema": "https://openapi.vercel.sh/vercel.json",
   "schedules": {
     "close-cash-05": {
       "schedule": "0 5 * * *",
       "timezone": "America/Bogota",
-      "path": "/api/cron/close-cash-sessions"
+      "path": "/api/cron/close-cash-sessions",
+      "requestMethod": "POST"
     }
   }
 }

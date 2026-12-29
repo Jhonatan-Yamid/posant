@@ -321,6 +321,110 @@ await check('SPEC-0006: reportes con focos/métodos separados, mapa completo con
   assert.equal(Math.round(dailyFondos), Math.round(r.totals.openingCash));
 });
 
+await check('SPEC-0007: /api/sales y /api/sales/today por día operativo 05:00–05:00 en APP_TIMEZONE', async () => {
+  assert.equal((await worker.api('/api/sales/today')).status, 403);
+  assert.equal((await admin.api('/api/sales/today?date=2026-02-31')).status, 400);
+  assert.equal((await admin.api('/api/sales/today?date=invalida')).status, 400);
+  assert.equal((await admin.api('/api/sales?date=invalida')).status, 400);
+
+  const adminUser = await db.user.findFirstOrThrow({ where: { tenantId: tenant.id, email: 'admin@posant.demo' } });
+  const branchId = adminUser.defaultBranchId;
+  assert.ok(branchId, 'Admin debe tener defaultBranchId');
+
+  // Día operativo 2026-11-15 en America/Bogota (UTC-5): [2026-11-15T10:00:00Z, 2026-11-16T10:00:00Z)
+  const fixtures = [
+    { iso: '2026-11-15T10:00:00.000Z', total: 10000, method: 'CASH' },   // 05:00:00 exactas -> dentro
+    { iso: '2026-11-16T09:59:59.000Z', total: 20000, method: 'CARD' },   // 04:59:59 -> dentro
+    { iso: '2026-11-15T09:59:59.000Z', total: 40000, method: 'CASH' },   // 04:59:59 del inicio -> día previo
+    { iso: '2026-11-16T10:00:00.000Z', total: 80000, method: 'TRANSFER' }, // 05:00:00 siguiente -> fuera
+  ];
+  const created = [];
+  try {
+    for (const f of fixtures) {
+      const s = await db.sale.create({
+        data: {
+          tenantId: tenant.id,
+          branchId,
+          userId: adminUser.id,
+          status: 'PAID',
+          subtotal: f.total,
+          totalAmount: f.total,
+          paymentType: f.method,
+          createdAt: new Date(f.iso),
+        },
+      });
+      await db.salePayment.create({
+        data: { tenantId: tenant.id, saleId: s.id, method: f.method, amount: f.total },
+      });
+      created.push(s);
+    }
+    const [sStart, sMorning, sPrevEdge, sNextEdge] = created;
+
+    const list = await admin.api('/api/sales?date=2026-11-15&limit=200');
+    assert.equal(list.status, 200, JSON.stringify(list.body));
+    const listIds = new Set(list.body.items.map((s) => s.id));
+    assert.ok(listIds.has(sStart.id), 'La venta a las 05:00:00 exactas entra en el día');
+    assert.ok(listIds.has(sMorning.id), 'La venta a las 04:59:59 entra en el día anterior');
+    assert.ok(!listIds.has(sPrevEdge.id), 'La venta anterior a las 05:00 pertenece al día anterior');
+    assert.ok(!listIds.has(sNextEdge.id), 'La venta a las 05:00:00 del día siguiente queda fuera');
+
+    const totals = await admin.api('/api/sales/today?date=2026-11-15');
+    assert.equal(totals.status, 200, JSON.stringify(totals.body));
+    assert.equal(typeof totals.body.total, 'number');
+    assert.equal(typeof totals.body.byMethod.CASH, 'number');
+    // Verificar que las 2 ventas fixture dentro del rango están incluidas y sumadas como números
+    assert.ok(totals.body.total >= 30000);
+    assert.ok(totals.body.byMethod.CARD >= 20000);
+
+    // Sin otras ventas en 2026-06-10: rango exacto aislado con 1 fixture
+    const isolated = await db.sale.create({
+      data: {
+        tenantId: tenant.id, branchId, userId: adminUser.id, status: 'PAID',
+        subtotal: 12345, totalAmount: 12345, paymentType: 'CARD',
+        createdAt: new Date('2026-06-11T06:00:00.000Z'), // 01:00 Bogota del 2026-06-11 -> día operativo 2026-06-10
+      },
+    });
+    await db.salePayment.create({
+      data: { tenantId: tenant.id, saleId: isolated.id, method: 'CARD', amount: 12345 },
+    });
+    created.push(isolated);
+    const isoTotals = await admin.api('/api/sales/today?date=2026-06-10');
+    assert.equal(isoTotals.status, 200, JSON.stringify(isoTotals.body));
+    assert.equal(isoTotals.body.count, 1);
+    assert.equal(isoTotals.body.total, 12345);
+    assert.deepEqual(isoTotals.body.byMethod, { CASH: 0, CARD: 12345, TRANSFER: 0, MIXED: 0 });
+    const isoList = await admin.api('/api/sales?date=2026-06-10&limit=200');
+    assert.deepEqual(isoList.body.items.map((s) => s.id), [isolated.id]);
+
+    const tz = process.env.APP_TIMEZONE || 'America/Bogota';
+    const parts = {};
+    for (const p of new Intl.DateTimeFormat('en-US', {
+      timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hourCycle: 'h23',
+    }).formatToParts(new Date())) {
+      if (p.type !== 'literal') parts[p.type] = p.value;
+    }
+    const localDate = `${parts.year}-${parts.month}-${parts.day}`;
+    let currentKey = localDate;
+    if (Number(parts.hour) < 5) {
+      const prev = new Date(`${localDate}T12:00:00.000Z`);
+      prev.setUTCDate(prev.getUTCDate() - 1);
+      currentKey = prev.toISOString().slice(0, 10);
+    }
+    const implicitToday = await admin.api('/api/sales/today');
+    const explicitToday = await admin.api(`/api/sales/today?date=${currentKey}`);
+    assert.equal(implicitToday.status, 200);
+    assert.deepEqual(implicitToday.body, explicitToday.body);
+
+    const prevDayList = await admin.api('/api/sales?date=2026-11-14&limit=200');
+    assert.ok(prevDayList.body.items.some((s) => s.id === sPrevEdge.id), 'La madrugada cae en el día operativo previo');
+    assert.ok(!prevDayList.body.items.some((s) => s.id === sMorning.id));
+  } finally {
+    const ids = created.map((s) => s.id);
+    await db.salePayment.deleteMany({ where: { saleId: { in: ids } } });
+    await db.sale.deleteMany({ where: { id: { in: ids } } });
+  }
+});
+
 await check('Aislamiento entre tenants (fruver-demo no ve datos de hierba-mala)', async () => {
   const fruver = await login('fruver-demo', 'admin@posant.demo', 'fruver123');
   assert.notEqual(fruver.session.user.tenantId, tenant.id);

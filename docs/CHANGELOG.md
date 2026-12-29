@@ -10,3 +10,4 @@
 | 2026-12-27 | [SPEC-0004](specs/SPEC-0004-comanda-por-unidad-y-chips-de-categoria.md) | Comanda por unidad, chips solo de categorías con ítems agregados, `− [N] +` por producto y acordeón solo de ítems agregados | IMPLEMENTED | §5, §6 |
 | 2026-12-28 | [SPEC-0005](specs/SPEC-0005-contraste-de-acento-y-foco-de-pill.md) | `--accent-ink` adaptativo por contraste WCAG y foco redondeado en `.pill` | IMPLEMENTED | §5, §6 |
 | 2026-12-28 | [SPEC-0006](specs/SPEC-0006-caja-integrada-en-ventas-y-reportes-diarios.md) | Apertura de caja a pantalla completa en Ventas, cierre automático 05:00, eliminación de «Caja» y reportes diarios completos | IMPLEMENTED | §1, §2, §3, §4, §5, §6 |
+| 2026-12-29 | [SPEC-0007](specs/SPEC-0007-zona-horaria-negocio-e-independencia-utc.md) | Zona horaria de negocio explícita `APP_TIMEZONE` (independiente de UTC en Vercel) y día operativo 05:00–05:00 consistente en Ventas | IMPLEMENTED | §1, §3, §4, §5, §6 |

@@ -11,7 +11,10 @@ import { ORDER_TYPES } from '@/core/sales/order-types';
 import { formatTicket, buildWhatsAppLink } from '@/infrastructure/printers/thermal';
 import { enforceTenantScope, runWithTenant } from '@/infrastructure/db/prisma/tenant-guard';
 import { accentInkFor } from '@/lib/theme';
-import { businessDayStart, businessDayKey, movingAverage, variationPercent } from '@/lib/business-day';
+import {
+  businessDayStart, businessDayEnd, businessDayKey, businessDayRangeFromKey,
+  businessDayStartFromKey, addDaysToKey, movingAverage, variationPercent,
+} from '@/lib/business-day';
 
 const ctx = {
   tenantId: 1,
@@ -325,14 +328,58 @@ test('accentInkFor elige tinta legible según luminancia del acento', () => {
   assert.equal(accentInkFor('invalido'), '#140F1F');
 });
 
-// 10. SPEC-0006: día operativo 05:00–05:00, promedios móviles y variación
-test('Día operativo 05:00–05:00 asigna madrugada al día anterior', () => {
-  const before5 = new Date(2026, 11, 28, 3, 30);
-  const after5 = new Date(2026, 11, 28, 5, 0);
+// 10. SPEC-0006 / SPEC-0007: día operativo 05:00–05:00 en APP_TIMEZONE, promedios móviles y variación
+test('Día operativo 05:00–05:00 en America/Bogota asigna madrugada al día anterior', () => {
+  const before5 = new Date('2026-12-28T03:30:00-05:00'); // 08:30 UTC
+  const at5 = new Date('2026-12-28T05:00:00-05:00'); // 10:00 UTC exactos
+  const beforeMidnight = new Date('2026-12-28T23:59:59-05:00'); // 2026-12-29T04:59:59Z
   assert.equal(businessDayKey(before5), '2026-12-27');
-  assert.equal(businessDayKey(after5), '2026-12-28');
-  assert.equal(businessDayStart(before5).getHours(), 5);
-  assert.equal(businessDayStart(before5).getDate(), 27);
+  assert.equal(businessDayStart(before5).toISOString(), '2026-12-27T10:00:00.000Z');
+  assert.equal(businessDayEnd(before5).toISOString(), '2026-12-28T10:00:00.000Z');
+  assert.equal(businessDayKey(at5), '2026-12-28');
+  assert.equal(businessDayStart(at5).toISOString(), '2026-12-28T10:00:00.000Z');
+  assert.equal(businessDayKey(beforeMidnight), '2026-12-28');
+});
+
+test('Rangos por clave YYYY-MM-DD y suma de días sin depender de zona local', () => {
+  const { start, endExclusive } = businessDayRangeFromKey('2026-12-27');
+  assert.equal(start.toISOString(), '2026-12-27T10:00:00.000Z');
+  assert.equal(endExclusive.toISOString(), '2026-12-28T10:00:00.000Z');
+  assert.equal(businessDayStartFromKey('2027-01-01').toISOString(), '2027-01-01T10:00:00.000Z');
+  assert.equal(addDaysToKey('2026-12-31', 1), '2027-01-01');
+  assert.equal(addDaysToKey('2026-03-01', -1), '2026-02-28');
+  assert.throws(() => businessDayRangeFromKey('2026-02-31'), RangeError);
+});
+
+test('SPEC-0007: helpers de día operativo son idénticos con proceso en UTC, UTC+14 y UTC-5', async () => {
+  const { spawnSync } = await import('node:child_process');
+  const moduleUrl = new URL('../src/lib/business-day.js', import.meta.url).href;
+  const script = `
+    const m = await import(${JSON.stringify(moduleUrl)});
+    const instants = [
+      '2026-12-28T04:59:59-05:00',
+      '2026-12-28T05:00:00-05:00',
+      '2026-12-28T23:30:00-05:00',
+      '2026-12-29T03:00:00-05:00',
+    ];
+    console.log(JSON.stringify(instants.map((iso) => {
+      const d = new Date(iso);
+      return [m.businessDayKey(d), m.businessDayStart(d).toISOString(), m.businessDayEnd(d).toISOString()];
+    })));
+  `;
+  const runWithTz = (tz) => {
+    const r = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
+      env: { ...process.env, TZ: tz, APP_TIMEZONE: 'America/Bogota' },
+      encoding: 'utf8',
+    });
+    assert.equal(r.status, 0, r.stderr);
+    return JSON.parse(r.stdout.trim());
+  };
+  const utc = runWithTz('UTC');
+  assert.deepEqual(utc, runWithTz('Pacific/Kiritimati'));
+  assert.deepEqual(utc, runWithTz('America/Bogota'));
+  assert.deepEqual(utc[0], ['2026-12-27', '2026-12-27T10:00:00.000Z', '2026-12-28T10:00:00.000Z']);
+  assert.deepEqual(utc[1], ['2026-12-28', '2026-12-28T10:00:00.000Z', '2026-12-29T10:00:00.000Z']);
 });
 
 test('Promedio móvil con ventanas 3/7/14 y variación sin división por cero', () => {

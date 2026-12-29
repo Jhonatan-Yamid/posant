@@ -5,6 +5,7 @@ import { requirePermission } from '@/core/tenancy/context';
 import { calculateChange, calculateSaleTotals, roundMoney, splitPayments } from '@/core/sales/pricing';
 import { ORDER_TYPES } from '@/core/sales/order-types';
 import { expectedTotalsFromSales } from '@/core/cash/expected-totals';
+import { businessDayKey, businessDayRangeFromKey, isDateKey } from '@/lib/business-day';
 import { buildSalePipeline } from '@/modules/pipelines/sale-pipeline';
 
 const additionSchema = z.object({
@@ -418,9 +419,9 @@ export async function listSales(ctx, { date, from, to, status, page = 1, limit =
   const where = { tenantId: ctx.tenantId, branchId: ctx.branchId };
   if (status) where.status = status;
   if (date) {
-    const start = new Date(`${date}T00:00:00`);
-    const end = new Date(`${date}T23:59:59.999`);
-    where.createdAt = { gte: start, lte: end };
+    if (!isDateKey(String(date))) throw badRequest('Fecha inválida; use el formato YYYY-MM-DD');
+    const { start, endExclusive } = businessDayRangeFromKey(String(date));
+    where.createdAt = { gte: start, lt: endExclusive };
   } else if (from || to) {
     where.createdAt = {
       ...(from ? { gte: new Date(from) } : {}),
@@ -445,6 +446,37 @@ export async function listSales(ctx, { date, from, to, status, page = 1, limit =
     prisma.sale.count({ where }),
   ]);
   return { items: rawItems.map(flattenSaleCategories), total, page: Number(page) || 1, limit: take };
+}
+
+export async function getDailySalesTotals(ctx, { date, now = new Date() } = {}) {
+  requirePermission(ctx, 'sales:totals');
+  const key = date ? String(date).slice(0, 10) : businessDayKey(now);
+  if (!isDateKey(key)) throw badRequest('Fecha inválida; use el formato YYYY-MM-DD');
+  const { start, endExclusive } = businessDayRangeFromKey(key);
+  const where = {
+    tenantId: ctx.tenantId,
+    branchId: ctx.branchId,
+    status: 'PAID',
+    createdAt: { gte: start, lt: endExclusive },
+  };
+  const [sales, count] = await Promise.all([
+    prisma.sale.findMany({ where, include: { payments: true } }),
+    prisma.sale.count({ where }),
+  ]);
+  const byMethod = sales.reduce(
+    (acc, s) => {
+      for (const p of s.payments) {
+        if (acc[p.method] !== undefined) acc[p.method] = roundMoney(acc[p.method] + Number(p.amount));
+      }
+      return acc;
+    },
+    { CASH: 0, CARD: 0, TRANSFER: 0, MIXED: 0 }
+  );
+  return {
+    count,
+    total: roundMoney(sales.reduce((sum, r) => sum + Number(r.totalAmount), 0)),
+    byMethod,
+  };
 }
 
 function flattenSaleCategories(sale) {

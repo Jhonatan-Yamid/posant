@@ -9,10 +9,14 @@ import { useApp } from '@/ui/layout/AppProvider';
 const money = (n) => `$${Number(n ?? 0).toLocaleString('es-CO')}`;
 const STATUS = { OPEN: 'Abierta', PAID: 'Cobrada', VOIDED: 'Anulada' };
 
+const localTodayKey = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+
 export default function SalesScreen() {
   const { role } = useApp();
-  const today = new Date().toISOString().slice(0, 10);
-  const [date, setDate] = useState(today);
+  const [date, setDate] = useState(localTodayKey);
   const [items, setItems] = useState([]);
   const [totals, setTotals] = useState(null);
   const [detail, setDetail] = useState(null);
@@ -26,7 +30,7 @@ export default function SalesScreen() {
     const d = await r.json();
     setItems(d.items ?? []);
     if (can(role, 'sales:totals')) {
-      const t = await fetch('/api/sales/today').then((x) => x.json());
+      const t = await fetch(`/api/sales/today?date=${date}`).then((x) => x.json());
       setTotals(t);
     }
   }, [date, role]);
@@ -77,12 +81,15 @@ export default function SalesScreen() {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h1 className="text-2xl font-extrabold tracking-tight">Ventas del día</h1>
-        <input
-          type="date"
-          value={date}
-          onChange={(e) => setDate(e.target.value)}
-          className="pill touch px-4 text-sm"
-        />
+        <div className="flex flex-col items-end gap-1">
+          <input
+            type="date"
+            value={date}
+            onChange={(e) => setDate(e.target.value)}
+            className="pill touch px-4 text-sm"
+          />
+          <span className="text-[10px] text-muted">Día operativo 05:00–05:00</span>
+        </div>
       </div>
 
       {notice && <div className="rounded-2xl bg-accent/30 border border-line px-4 py-2 text-xs font-medium">{notice}</div>}

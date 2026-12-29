@@ -1,19 +1,20 @@
 import prisma from '@/infrastructure/db/prisma/client';
 import { roundMoney } from '@/core/sales/pricing';
 import {
-  businessDayStart, businessDayKey, addDays, localDateKey, movingAverage, variationPercent,
+  businessDayStart, businessDayEnd, businessDayKey, businessDayStartFromKey,
+  addDaysToKey, movingAverage, variationPercent,
 } from '@/lib/business-day';
 
-const dayStartFromKey = (key) => businessDayStart(new Date(`${key}T05:00:00`));
+const dayStartFromKey = (key) => businessDayStartFromKey(String(key).slice(0, 10));
 const normalizeName = (s) => String(s ?? '').trim().toLowerCase();
 
 function dayKeysBetween(start, endExclusive) {
   const keys = [];
-  let cursor = businessDayStart(start);
+  let key = businessDayKey(start);
   let guard = 0;
-  while (cursor < endExclusive && guard < 400) {
-    keys.push(localDateKey(cursor));
-    cursor = addDays(cursor, 1);
+  while (businessDayStartFromKey(key) < endExclusive && guard < 400) {
+    keys.push(key);
+    key = addDaysToKey(key, 1);
     guard += 1;
   }
   return keys;
@@ -189,12 +190,13 @@ export async function getSalesReport(ctx, params = {}) {
   const category = params.category ? String(params.category) : '';
 
   const now = new Date();
+  const todayKey = businessDayKey(now);
   const start = params.from
     ? dayStartFromKey(String(params.from).slice(0, 10))
-    : businessDayStart(addDays(now, -(rangeDays - 1)));
+    : businessDayStartFromKey(addDaysToKey(todayKey, -(rangeDays - 1)));
   const endExclusive = params.to
-    ? addDays(dayStartFromKey(String(params.to).slice(0, 10)), 1)
-    : addDays(businessDayStart(now), 1);
+    ? businessDayStartFromKey(addDaysToKey(String(params.to).slice(0, 10), 1))
+    : businessDayEnd(now);
   const where = {
     tenantId: ctx.tenantId,
     branchId: ctx.branchId,
@@ -253,8 +255,8 @@ export async function getSalesReport(ctx, params = {}) {
     mode,
     rangeDays,
     maWindow,
-    from: localDateKey(start),
-    to: localDateKey(addDays(endExclusive, -1)),
+    from: businessDayKey(start),
+    to: params.to ? String(params.to).slice(0, 10) : todayKey,
     totals: {
       ...totals,
       openingCash: roundMoney(sessions.reduce((s, x) => s + Number(x.openingCash ?? 0), 0)),
