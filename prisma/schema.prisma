@@ -71,23 +71,27 @@ enum PriceDraftStatus {
 }
 
 model Tenant {
-  id              Int             @id @default(autoincrement())
-  name            String
-  slug            String          @unique
-  type            BusinessType    @default(HYBRID)
-  nit             String?
-  address         String?
-  phone           String?
-  taxPercentage   Float           @default(0)
-  themeMode       ThemeMode       @default(LIGHT)
-  primaryColor    String          @default("#FEDB71")
-  secondaryColor  String?
-  logoUrl         String?
-  stockZeroPolicy StockZeroPolicy @default(BLOCK)
-  capabilities    Json?
-  createdById     Int?
-  createdAt       DateTime        @default(now())
-  updatedAt       DateTime        @updatedAt
+  id                  Int             @id @default(autoincrement())
+  name                String
+  slug                String          @unique
+  type                BusinessType    @default(HYBRID)
+  nit                 String?
+  address             String?
+  phone               String?
+  taxPercentage       Float           @default(0)
+  themeMode           ThemeMode       @default(LIGHT)
+  primaryColor        String          @default("#FEDB71")
+  secondaryColor      String?
+  logoUrl             String?
+  stockZeroPolicy     StockZeroPolicy @default(BLOCK)
+  capabilities        Json?
+  cloudinaryCloudName String?
+  cloudinaryApiKey    String?
+  cloudinaryApiSecret String?
+  cloudinaryFolder    String?
+  createdById         Int?
+  createdAt           DateTime        @default(now())
+  updatedAt           DateTime        @updatedAt
 
   createdBy          User?                 @relation("TenantCreatedBy", fields: [createdById], references: [id])
   branches           Branch[]
@@ -211,7 +215,7 @@ model ProviderMovement {
   type        MovementType
   amount      Float
   description String?
-  imageUrl    String?
+  imageUrl    String?      @db.VarChar(500)
   createdAt   DateTime     @default(now())
 
   tenant   Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)

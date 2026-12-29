@@ -684,6 +684,133 @@ async function checkTenantCruds(newAdmin, tenantId, branchId, slug) {
   });
 }
 
+await check('SPEC-0009: Juegos de mesa listan/crean/editan/borran y WORKER no crea', async () => {
+  await db.game.deleteMany({ where: { tenantId: tenant.id, name: { startsWith: 'SPEC-0009' } } });
+  try {
+    const list = await worker.api('/api/games');
+    assert.equal(list.status, 200, JSON.stringify(list.body));
+    assert.ok(Array.isArray(list.body.items));
+    assert.equal((await worker.api('/api/games', { method: 'POST', body: { name: 'Juego prohibido' } })).status, 403);
+
+    const created = await admin.api('/api/games', { method: 'POST', body: { name: 'SPEC-0009 Juego Z' } });
+    assert.equal(created.status, 201, JSON.stringify(created.body));
+    const id = created.body.item.id;
+    const duplicate = await admin.api('/api/games', { method: 'POST', body: { name: 'SPEC-0009 Juego Z' } });
+    assert.equal(duplicate.status, 409, JSON.stringify(duplicate.body));
+
+    const renamed = await admin.api(`/api/games/${id}`, { method: 'PATCH', body: { name: 'SPEC-0009 Juego A' } });
+    assert.equal(renamed.status, 200, JSON.stringify(renamed.body));
+    assert.equal(renamed.body.item.name, 'SPEC-0009 Juego A');
+
+    const sorted = await worker.api('/api/games?q=SPEC-0009');
+    assert.equal(sorted.status, 200);
+    assert.equal(sorted.body.items.length, 1);
+    assert.equal((await admin.api(`/api/games/${id}`, { method: 'DELETE' })).status, 200);
+  } finally {
+    await db.game.deleteMany({ where: { tenantId: tenant.id, name: { startsWith: 'SPEC-0009' } } });
+  }
+});
+
+await check('SPEC-0009: Cloudinary por tenant cifrado, secreto nunca expuesto y branch actualizado con scope', async () => {
+  const original = await db.tenant.findUniqueOrThrow({ where: { id: tenant.id } });
+  const branchBefore = await db.branch.findFirstOrThrow({ where: { tenantId: tenant.id } });
+  const backup = {
+    cloudinaryCloudName: original.cloudinaryCloudName,
+    cloudinaryApiKey: original.cloudinaryApiKey,
+    cloudinaryApiSecret: original.cloudinaryApiSecret,
+    cloudinaryFolder: original.cloudinaryFolder,
+  };
+  try {
+    const before = await admin.api('/api/settings');
+    assert.equal(before.status, 200, JSON.stringify(before.body));
+    assert.equal('cloudinaryApiSecret' in before.body.tenant, false, 'GET nunca devuelve el secreto');
+    assert.equal(typeof before.body.tenant.cloudinaryConfigured, 'boolean');
+    assert.equal((await worker.api('/api/settings', { method: 'PATCH', body: { name: 'Hack' } })).status, 403);
+
+    const saved = await admin.api('/api/settings', {
+      method: 'PATCH',
+      body: {
+        cloudinaryCloudName: 'spec0009-cloud',
+        cloudinaryApiKey: '123456789012345',
+        cloudinaryApiSecret: 'secreto-prueba-spec-0009',
+        cloudinaryFolder: 'posant/tenant-test/providers',
+      },
+    });
+    assert.equal(saved.status, 200, JSON.stringify(saved.body));
+    assert.equal('cloudinaryApiSecret' in saved.body.tenant, false);
+    assert.equal(saved.body.tenant.cloudinaryConfigured, true);
+    const row = await db.tenant.findUniqueOrThrow({ where: { id: tenant.id } });
+    assert.match(row.cloudinaryApiSecret ?? '', /^v1:/, 'El secreto se guarda cifrado');
+
+    const preserved = await admin.api('/api/settings', {
+      method: 'PATCH',
+      body: { cloudinaryApiSecret: '', cloudinaryFolder: 'posant/tenant-test/otra' },
+    });
+    assert.equal(preserved.status, 200);
+    const afterPreserve = await db.tenant.findUniqueOrThrow({ where: { id: tenant.id } });
+    assert.equal(afterPreserve.cloudinaryApiSecret, row.cloudinaryApiSecret, 'Secreto vacío conserva el actual');
+    assert.equal(afterPreserve.cloudinaryFolder, 'posant/tenant-test/otra');
+
+    const branch = await db.branch.findFirstOrThrow({ where: { tenantId: tenant.id } });
+    const branchSaved = await admin.api('/api/settings', {
+      method: 'PATCH',
+      body: { branchId: branch.id, branchPhone: '555-1234' },
+    });
+    assert.equal(branchSaved.status, 200, JSON.stringify(branchSaved.body));
+
+    const cleared = await admin.api('/api/settings', { method: 'PATCH', body: { clearCloudinary: true } });
+    assert.equal(cleared.status, 200);
+    assert.equal(cleared.body.tenant.cloudinaryConfigured, false);
+    const afterClear = await db.tenant.findUniqueOrThrow({ where: { id: tenant.id } });
+    assert.equal(afterClear.cloudinaryApiSecret, null);
+  } finally {
+    await db.tenant.update({ where: { id: tenant.id }, data: backup });
+    await db.branch.update({ where: { id: branchBefore.id }, data: { phone: branchBefore.phone } });
+  }
+});
+
+await check('SPEC-0009: movimientos de proveedor sin comprobante y rechazo de imagen sin Cloudinary', async () => {
+  const original = await db.tenant.findUniqueOrThrow({ where: { id: tenant.id } });
+  const backup = {
+    cloudinaryCloudName: original.cloudinaryCloudName,
+    cloudinaryApiKey: original.cloudinaryApiKey,
+    cloudinaryApiSecret: original.cloudinaryApiSecret,
+    cloudinaryFolder: original.cloudinaryFolder,
+  };
+  await db.tenant.update({ where: { id: tenant.id }, data: {
+    cloudinaryCloudName: null, cloudinaryApiKey: null, cloudinaryApiSecret: null, cloudinaryFolder: null,
+  } });
+
+  const providers = await admin.api('/api/providers');
+  assert.equal(providers.status, 200);
+  const providerId = providers.body.items[0].id;
+  const created = await admin.api('/api/providers/movements', {
+    method: 'POST', body: { providerId, type: 'PAYMENT', amount: 1234, description: 'SPEC-0009' },
+  });
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  const id = created.body.item.id;
+  assert.equal(created.body.item.imageUrl, null);
+
+  const noConfig = await admin.api('/api/providers/movements', {
+    method: 'POST',
+    body: { providerId, type: 'INVOICE', amount: 1000, image: 'data:image/png;base64,iVBORw0KGgo=' },
+  });
+  assert.equal(noConfig.status, 400, JSON.stringify(noConfig.body));
+  assert.match(noConfig.body?.error?.message ?? '', /Cloudinary/i);
+
+  const detail = await admin.api(`/api/providers/${providerId}/detail`);
+  assert.equal(detail.status, 200);
+  assert.equal(detail.body.item.cloudinaryConfigured, false);
+  assert.ok(detail.body.item.movements.every((m) => !('imageUrl' in m) && typeof m.hasImage === 'boolean'));
+  const withoutImage = await admin.api(`/api/providers/movements/${id}/image`);
+  assert.equal(withoutImage.status, 404);
+
+  const deleted = await admin.api(`/api/providers/movements/${id}`, { method: 'DELETE' });
+  assert.equal(deleted.status, 200);
+  assert.equal(deleted.body.ok, true);
+  await db.tenant.update({ where: { id: tenant.id }, data: backup });
+});
+
 await check('Limpieza de tenant de prueba', async () => {
   const created = await db.tenant.findUnique({ where: { slug: testSlug } });
   if (created) {

@@ -20,13 +20,14 @@ import {
   Building2,
   LogOut,
   ChevronRight,
+  Plus,
 } from 'lucide-react';
 import { NAV_ITEMS, MORE_ITEMS, can } from '@/config/permissions';
 import ThemeApplier from '@/ui/layout/ThemeApplier';
 
 const ICONS = {
   ShoppingBag, Boxes, LayoutGrid, Package, Leaf, Truck, Receipt,
-  Tags, BarChart3, Settings, Gamepad2, Bell, Users, Building2,
+  Tags, BarChart3, Settings, Gamepad2, Bell, Users, Building2, Plus,
 };
 
 export default function AppShell({ user, tenant, children }) {
@@ -61,6 +62,22 @@ export default function AppShell({ user, tenant, children }) {
             {[...tabs, ...moreVisible].map((item) => {
               const Icon = ICONS[item.icon] ?? LayoutGrid;
               const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
+              if (item.center) {
+                return (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    className={`flex items-center gap-3 px-3 py-3 rounded-2xl text-sm font-bold transition ${
+                      active ? 'bg-accent text-accentink' : 'hover:bg-surface2 text-ink'
+                    }`}
+                  >
+                    <span className="w-10 h-10 rounded-full bg-accent text-accentink flex items-center justify-center shrink-0 shadow-sm">
+                      <Icon size={22} strokeWidth={2.5} />
+                    </span>
+                    <span className="truncate">{item.label}</span>
+                  </Link>
+                );
+              }
               return (
                 <Link
                   key={item.href}
@@ -111,21 +128,38 @@ export default function AppShell({ user, tenant, children }) {
             </button>
           </header>
 
-          <main className="flex-1 px-3 md:px-6 pt-4 pb-28 md:pb-8 max-w-5xl w-full mx-auto">
+          <main className="flex-1 px-3 md:px-6 pt-4 pb-36 md:pb-8 max-w-5xl w-full mx-auto">
             {children}
           </main>
         </div>
 
-        <nav className="fixed bottom-0 inset-x-0 z-30 md:hidden bg-surface/95 backdrop-blur border-t border-line px-2 pb-[env(safe-area-inset-bottom)]">
-          <div className="grid grid-cols-3 gap-1">
+        <nav className="fixed bottom-0 inset-x-0 z-30 md:hidden bg-surface/95 backdrop-blur border-t border-line px-2 pt-1 pb-[max(env(safe-area-inset-bottom),0.5rem)]">
+          <div className="grid grid-cols-3 items-end gap-1">
             {tabs.map((item) => {
               const Icon = ICONS[item.icon] ?? LayoutGrid;
               const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
+              if (item.center) {
+                return (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    aria-label="Nueva venta"
+                    className="flex flex-col items-center justify-center -mt-7"
+                  >
+                    <span className={`w-16 h-16 rounded-full bg-accent text-accentink shadow-lg border-4 border-surface flex items-center justify-center ${
+                      active ? 'ring-2 ring-accentink/30' : ''
+                    }`}>
+                      <Icon size={30} strokeWidth={2.5} />
+                    </span>
+                    <span className={`text-[11px] font-bold mt-1 ${active ? 'text-ink' : 'text-muted'}`}>{item.label}</span>
+                  </Link>
+                );
+              }
               return (
                 <Link
                   key={item.href}
                   href={item.href}
-                  className={`flex flex-col items-center justify-center gap-0.5 py-2 rounded-2xl text-[11px] font-semibold ${
+                  className={`flex flex-col items-center justify-center gap-0.5 py-2 min-h-[56px] rounded-2xl text-[11px] font-semibold ${
                     active ? 'bg-accent text-accentink' : 'text-muted'
                   }`}
                 >

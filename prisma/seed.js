@@ -199,9 +199,10 @@ async function main() {
     });
   }
 
-  for (const name of ['Catan', 'Uno', 'Cartas']) {
-    await prisma.game.create({ data: { tenantId: tenant.id, name } });
-  }
+  await prisma.game.createMany({
+    data: ['Catan', 'Uno', 'Cartas'].map((name) => ({ tenantId: tenant.id, name })),
+    skipDuplicates: true,
+  });
 
   await prisma.alert.create({
     data: {

@@ -1,6 +1,8 @@
 'use client';
 
-import { ChevronLeft, ChevronRight, Pencil, Trash2, Search, Plus } from 'lucide-react';
+import { useState } from 'react';
+import { ChevronLeft, ChevronRight, Pencil, Trash2, Search, Plus, Clipboard } from 'lucide-react';
+import { extractAccountDigits } from '@/core/providers/account-number';
 
 const formatValue = (column, row) => {
   const raw = row[column.key];
@@ -33,11 +35,49 @@ export default function GenericDataTable({
   extra,
   onRowClick,
 }) {
+  const [copyNotice, setCopyNotice] = useState('');
   const pageCount = Math.max(1, Math.ceil(total / limit));
   const columns = entity.columns ?? [];
   const primary = columns.find((c) => c.primary) ?? columns[0];
   const secondary = columns.find((c) => !c.primary && !c.badge) ?? columns[1];
   const badges = columns.filter((c) => c.badge);
+  const copyAction = entity.copyAction ?? null;
+
+  const copyRowValue = async (row) => {
+    const raw = row[copyAction.field];
+    const value = copyAction.digitsOnly ? extractAccountDigits(raw) : String(raw ?? '');
+    if (!value) {
+      setCopyNotice('Sin número de cuenta');
+      return;
+    }
+    const legacyCopy = () => {
+      // Acceso por LAN/HTTP o permiso denegado: navigator.clipboard no está disponible.
+      const helper = document.createElement('textarea');
+      helper.value = value;
+      helper.style.position = 'fixed';
+      helper.style.opacity = '0';
+      document.body.appendChild(helper);
+      helper.select();
+      let ok = false;
+      try { ok = document.execCommand('copy'); } finally { document.body.removeChild(helper); }
+      if (!ok) throw new Error('copy failed');
+    };
+    try {
+      if (navigator.clipboard?.writeText) {
+        try {
+          await navigator.clipboard.writeText(value);
+        } catch {
+          legacyCopy();
+        }
+      } else {
+        legacyCopy();
+      }
+      setCopyNotice('Cuenta copiada');
+    } catch {
+      setCopyNotice('No se pudo copiar la cuenta');
+    }
+    window.setTimeout(() => setCopyNotice(''), 2500);
+  };
 
   return (
     <section className="space-y-4">
@@ -82,6 +122,7 @@ export default function GenericDataTable({
       </div>
 
       {extra}
+      {copyNotice && <p className="text-xs font-semibold text-ok" role="status">{copyNotice}</p>}
 
       {items.length === 0 ? (
         <div className="card p-8 text-center text-sm text-muted">No hay {entity.title.toLowerCase()} para mostrar.</div>
@@ -116,13 +157,24 @@ export default function GenericDataTable({
                   </div>
                 </div>
                 <div className="flex items-center gap-1">
+                  {copyAction && extractAccountDigits(row[copyAction.field]) && (
+                    <button
+                      type="button"
+                      onClick={(e) => { e.stopPropagation(); copyRowValue(row); }}
+                      className="touch rounded-xl hover:bg-surface2"
+                      aria-label="Copiar número de cuenta"
+                      title="Copiar número de cuenta (solo dígitos)"
+                    >
+                      <Clipboard size={17} />
+                    </button>
+                  )}
                   {canEdit && onEdit && (
-                    <button type="button" onClick={() => onEdit(row)} className="touch rounded-xl hover:bg-surface2" aria-label="Editar">
+                    <button type="button" onClick={(e) => { e.stopPropagation(); onEdit(row); }} className="touch rounded-xl hover:bg-surface2" aria-label="Editar">
                       <Pencil size={17} />
                     </button>
                   )}
                   {canDelete && onDelete && (
-                    <button type="button" onClick={() => onDelete(row)} className="touch rounded-xl hover:bg-surface2 text-danger" aria-label="Eliminar">
+                    <button type="button" onClick={(e) => { e.stopPropagation(); onDelete(row); }} className="touch rounded-xl hover:bg-surface2 text-danger" aria-label="Eliminar">
                       <Trash2 size={17} />
                     </button>
                   )}
@@ -157,13 +209,24 @@ export default function GenericDataTable({
                     ))}
                     {(canEdit || canDelete) && (
                       <td className="px-4 py-3 text-right whitespace-nowrap">
+                        {copyAction && extractAccountDigits(row[copyAction.field]) && (
+                          <button
+                            type="button"
+                            onClick={(e) => { e.stopPropagation(); copyRowValue(row); }}
+                            className="touch rounded-xl px-2 hover:bg-surface2"
+                            aria-label="Copiar número de cuenta"
+                            title="Copiar número de cuenta (solo dígitos)"
+                          >
+                            <Clipboard size={16} />
+                          </button>
+                        )}
                         {canEdit && onEdit && (
-                          <button type="button" onClick={() => onEdit(row)} className="touch rounded-xl px-2 hover:bg-surface2" aria-label="Editar">
+                          <button type="button" onClick={(e) => { e.stopPropagation(); onEdit(row); }} className="touch rounded-xl px-2 hover:bg-surface2" aria-label="Editar">
                             <Pencil size={16} />
                           </button>
                         )}
                         {canDelete && onDelete && (
-                          <button type="button" onClick={() => onDelete(row)} className="touch rounded-xl px-2 text-danger hover:bg-surface2" aria-label="Eliminar">
+                          <button type="button" onClick={(e) => { e.stopPropagation(); onDelete(row); }} className="touch rounded-xl px-2 text-danger hover:bg-surface2" aria-label="Eliminar">
                             <Trash2 size={16} />
                           </button>
                         )}

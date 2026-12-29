@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { Settings, Save } from 'lucide-react';
+import { Settings, Save, Cloud, CheckCircle2 } from 'lucide-react';
 import { useApp } from '@/ui/layout/AppProvider';
 
 const CAPABILITY_FLAGS = [
@@ -24,6 +24,7 @@ export default function SettingsScreen() {
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [testing, setTesting] = useState(false);
 
   const load = useCallback(async () => {
     const res = await fetch('/api/settings');
@@ -41,6 +42,10 @@ export default function SettingsScreen() {
       taxPercentage: d.tenant?.taxPercentage ?? 0,
       stockZeroPolicy: d.tenant?.stockZeroPolicy ?? 'BLOCK',
       capabilities: d.tenant?.capabilities ?? {},
+      cloudinaryCloudName: d.tenant?.cloudinaryCloudName ?? '',
+      cloudinaryApiKey: d.tenant?.cloudinaryApiKey ?? '',
+      cloudinaryApiSecret: '',
+      cloudinaryFolder: d.tenant?.cloudinaryFolder ?? '',
     });
     const b = (d.branches ?? []).find((x) => x.id === (branchId ?? d.branches?.[0]?.id));
     setBranchForm({
@@ -56,26 +61,64 @@ export default function SettingsScreen() {
     Promise.resolve().then(() => { load(); });
   }, [load]);
 
+  const persist = async (extra = {}) => {
+    const res = await fetch('/api/settings', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ...form,
+        taxPercentage: Number(form.taxPercentage || 0),
+        branchId,
+        ...branchForm,
+        ...extra,
+      }),
+    });
+    const d = await res.json();
+    if (!res.ok) throw new Error(d.error?.message ?? 'No se pudo guardar');
+    return d;
+  };
+
   const save = async (e) => {
     e.preventDefault();
     setSaving(true);
     setNotice('');
     setError('');
     try {
-      const res = await fetch('/api/settings', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          ...form,
-          taxPercentage: Number(form.taxPercentage || 0),
-          branchId,
-          ...branchForm,
-        }),
-      });
-      const d = await res.json();
-      if (!res.ok) throw new Error(d.error?.message ?? 'No se pudo guardar');
+      await persist();
       setNotice('Configuración guardada');
       await load();
+      window.location.reload();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const testCloudinary = async () => {
+    setTesting(true);
+    setNotice('');
+    setError('');
+    try {
+      await persist();
+      const res = await fetch('/api/settings/test-cloudinary', { method: 'POST' });
+      const d = await res.json();
+      if (!res.ok) throw new Error(d.error?.message ?? 'No se pudo conectar con Cloudinary');
+      setNotice('Conexión con Cloudinary verificada');
+      await load();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  const clearCloudinary = async () => {
+    setSaving(true);
+    setNotice('');
+    setError('');
+    try {
+      await persist({ clearCloudinary: true });
       window.location.reload();
     } catch (err) {
       setError(err.message);
@@ -145,6 +188,63 @@ export default function SettingsScreen() {
             </select>
           </div>
         </div>
+      </section>
+
+      <section className="card p-5 space-y-3">
+        <h2 className="font-extrabold text-sm flex items-center gap-2"><Cloud size={16} /> Cloudinary (comprobantes de proveedores)</h2>
+        <p className="text-xs text-muted">
+          Credenciales propias de esta empresa, guardadas cifradas. El API Secret nunca se muestra una vez guardado: déjelo vacío para conservarlo.
+        </p>
+        <div className="flex items-center gap-2 text-xs font-semibold">
+          {tenant?.cloudinaryConfigured ? (
+            <span className="inline-flex items-center gap-1 text-ok"><CheckCircle2 size={15} /> Configurado</span>
+          ) : (
+            <span className="text-muted">Sin configurar</span>
+          )}
+        </div>
+        <div className="grid sm:grid-cols-2 gap-3">
+          {[
+            ['cloudinaryCloudName', 'Cloud name'],
+            ['cloudinaryApiKey', 'API key'],
+            ['cloudinaryApiSecret', 'API secret (nuevo / conservar si vacío)'],
+            ['cloudinaryFolder', 'Carpeta (opcional)'],
+          ].map(([key, label]) => (
+            <div key={key}>
+              <label className="block text-xs font-semibold text-muted mb-1">{label}</label>
+              <input
+                type={key === 'cloudinaryApiSecret' ? 'password' : 'text'}
+                autoComplete="off"
+                disabled={!editable}
+                value={form[key] ?? ''}
+                onChange={(e) => setForm((f) => ({ ...f, [key]: e.target.value }))}
+                placeholder={key === 'cloudinaryFolder' ? `posant/tenant-${tenant?.id}/providers` : undefined}
+                className="w-full rounded-2xl bg-surface2 border border-line px-4 py-3 text-sm disabled:opacity-70"
+              />
+            </div>
+          ))}
+        </div>
+        {editable && (
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={testCloudinary}
+              disabled={testing || saving}
+              className="touch px-4 rounded-2xl bg-surface border border-line font-bold text-xs disabled:opacity-50"
+            >
+              {testing ? 'Probando...' : 'Probar conexión'}
+            </button>
+            {tenant?.cloudinaryConfigured && (
+              <button
+                type="button"
+                onClick={clearCloudinary}
+                disabled={saving || testing}
+                className="touch px-4 rounded-2xl text-danger text-xs font-bold disabled:opacity-50"
+              >
+                Quitar credenciales
+              </button>
+            )}
+          </div>
+        )}
       </section>
 
       <section className="card p-5 space-y-3">

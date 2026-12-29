@@ -14,6 +14,13 @@ import { groupSaleProducts, groupSaleProductsByCategory } from '@/core/sales/sal
 import { formatThousands, parseThousands, autofillTransfer } from '@/core/sales/money-input';
 import { enforceTenantScope, runWithTenant } from '@/infrastructure/db/prisma/tenant-guard';
 import { accentInkFor } from '@/lib/theme';
+import { extractAccountDigits } from '@/core/providers/account-number';
+import { encryptSecret, decryptSecret, isEncryptedSecret } from '@/core/security/secret-box';
+import {
+  signCloudinaryParams, publicIdFromCloudinaryUrl, isCloudinaryImageUrl, parseReceiptImage,
+} from '@/infrastructure/storage/cloudinary-uploader';
+import { NAV_ITEMS, MORE_ITEMS } from '@/config/permissions';
+import { getEntity } from '@/config/entities';
 import {
   businessDayStart, businessDayEnd, businessDayKey, businessDayRangeFromKey,
   businessDayStartFromKey, addDaysToKey, movingAverage, variationPercent,
@@ -476,4 +483,59 @@ test('SPEC-0008: puntos de miles visuales, entero puro y autocompletado que resp
   assert.equal(autofillTransfer({ total: 100000, cash: 30000, card: 20000 }), 50000);
   assert.equal(autofillTransfer({ total: 100000, cash: 90000, card: 20000 }), 0);
   assert.equal(autofillTransfer({ total: 100000, cash: '', card: '' }), 100000);
+});
+
+// 14. SPEC-0009: copiar cuenta (solo dígitos), cifrado de secretos y firma Cloudinary
+test('SPEC-0009: cuentas solo dígitos, secreto cifrado y firma/URL de Cloudinary', () => {
+  assert.equal(extractAccountDigits('Bancolombia 123-456 789'), '123456789');
+  assert.equal(extractAccountDigits('NIT 900.123.456-7'), '9001234567');
+  assert.equal(extractAccountDigits('Sin número'), '');
+  assert.equal(extractAccountDigits(null), '');
+
+  const previousSecret = process.env.NEXTAUTH_SECRET;
+  process.env.NEXTAUTH_SECRET = 'clave-prueba-spec-0009';
+  try {
+    const sealed = encryptSecret('wkeu29-dvryxM5nCoD8HS43IkdM');
+    assert.ok(isEncryptedSecret(sealed));
+    assert.notEqual(sealed, 'wkeu29-dvryxM5nCoD8HS43IkdM');
+    assert.equal(decryptSecret(sealed), 'wkeu29-dvryxM5nCoD8HS43IkdM');
+    assert.equal(encryptSecret(sealed), sealed, 'No cifra dos veces');
+    assert.equal(decryptSecret('texto-plano'), null);
+    assert.equal(decryptSecret(sealed.slice(0, -2) + 'XX'), null, 'Tag inválido no devuelve secreto');
+
+    assert.equal(
+      signCloudinaryParams({ timestamp: 1, folder: 'a/b', api_key: 'IGNORAR', file: 'IGNORAR' }, 'secreto'),
+      signCloudinaryParams({ folder: 'a/b', timestamp: 1 }, 'secreto'),
+      'Firma independiente del orden y sin api_key/file'
+    );
+    assert.equal(signCloudinaryParams({ timestamp: 1 }, 'secreto').length, 40);
+  } finally {
+    if (previousSecret === undefined) delete process.env.NEXTAUTH_SECRET;
+    else process.env.NEXTAUTH_SECRET = previousSecret;
+  }
+
+  const url = 'https://res.cloudinary.com/demo-cloud/image/upload/v1735476000/posant/tenant-1/providers/receipt-abc.jpg';
+  assert.equal(publicIdFromCloudinaryUrl(url, 'demo-cloud'), 'posant/tenant-1/providers/receipt-abc');
+  assert.equal(publicIdFromCloudinaryUrl(url, 'otro-cloud'), null);
+  assert.equal(isCloudinaryImageUrl(url, 'demo-cloud'), true);
+  assert.equal(parseReceiptImage(url, 'demo-cloud').kind, 'url');
+  assert.throws(() => parseReceiptImage('https://evil.example/x.jpg', 'demo-cloud'), /Imagen inválida/);
+  assert.throws(() => parseReceiptImage('data:image/svg+xml;base64,PHN2Zz4=', 'demo-cloud'), /Imagen inválida/);
+  const png = parseReceiptImage('data:image/png;base64,iVBORw0KGgo=', 'demo-cloud');
+  assert.equal(png.kind, 'data');
+  assert.equal(png.mime, 'image/png');
+});
+
+// 15. SPEC-0009: configuración declarativa de navegación, juegos y copia de cuenta
+test('SPEC-0009: BottomNav Ventas del día · (+) · Más, Inventario en Más y config declarativa', () => {
+  assert.deepEqual(NAV_ITEMS.map((i) => [i.href, i.label, i.center ?? false]), [
+    ['/sales', 'Ventas del día', false],
+    ['/pos', 'Ventas', true],
+    ['/more', 'Más', false],
+  ]);
+  assert.equal(NAV_ITEMS[1].icon, 'Plus');
+  assert.ok(MORE_ITEMS.some((i) => i.href === '/inventory' && i.permission === 'inventory:read'));
+  assert.ok(!MORE_ITEMS.some((i) => i.href === '/sales'), 'Ventas del día ya está en la barra inferior');
+  assert.deepEqual(getEntity('games').defaultOrder, { name: 'asc' });
+  assert.deepEqual(getEntity('providers').copyAction, { field: 'accountNumber', digitsOnly: true });
 });

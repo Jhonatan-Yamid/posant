@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { guard } from '@/core/tenancy/context';
 import { withErrorHandling } from '@/core/errors';
+import { encryptSecret, decryptSecret } from '@/core/security/secret-box';
 import prisma from '@/infrastructure/db/prisma/client';
 
 const settingsSchema = z.object({
@@ -14,6 +15,11 @@ const settingsSchema = z.object({
   taxPercentage: z.number().min(0).max(100).optional(),
   stockZeroPolicy: z.enum(['BLOCK', 'CLAMP_ZERO']).optional(),
   capabilities: z.record(z.string(), z.union([z.boolean(), z.string()])).nullable().optional(),
+  cloudinaryCloudName: z.string().trim().max(100).nullable().optional(),
+  cloudinaryApiKey: z.string().trim().max(100).nullable().optional(),
+  cloudinaryApiSecret: z.string().trim().max(200).nullable().optional(),
+  cloudinaryFolder: z.string().trim().max(191).nullable().optional(),
+  clearCloudinary: z.boolean().optional(),
   branchId: z.number().int().positive().optional(),
   branchName: z.string().min(1).max(160).optional(),
   branchAddress: z.string().max(300).nullable().optional(),
@@ -21,19 +27,45 @@ const settingsSchema = z.object({
   printerApi: z.string().max(500).nullable().optional(),
 });
 
+// El secreto de Cloudinary nunca sale del servidor.
+export function sanitizeTenant(tenant) {
+  if (!tenant) return tenant;
+  const { cloudinaryApiSecret, ...safe } = tenant;
+  return {
+    ...safe,
+    cloudinaryConfigured: Boolean(
+      safe.cloudinaryCloudName && safe.cloudinaryApiKey && decryptSecret(cloudinaryApiSecret)
+    ),
+  };
+}
+
 export const GET = withErrorHandling(async () => {
   const ctx = await guard('settings:read');
   const [tenant, branches] = await Promise.all([
     prisma.tenant.findUnique({ where: { id: ctx.tenantId } }),
     prisma.branch.findMany({ where: { tenantId: ctx.tenantId }, orderBy: { name: 'asc' } }),
   ]);
-  return Response.json({ tenant, branches });
+  return Response.json({ tenant: sanitizeTenant(tenant), branches });
 });
 
 export const PATCH = withErrorHandling(async (req) => {
   const ctx = await guard('settings:update');
   const data = settingsSchema.parse(await req.json());
-  const { branchId, branchName, branchAddress, branchPhone, printerApi, ...tenantData } = data;
+  const {
+    branchId, branchName, branchAddress, branchPhone, printerApi,
+    cloudinaryApiSecret, clearCloudinary,
+    ...tenantData
+  } = data;
+
+  if (clearCloudinary) {
+    tenantData.cloudinaryCloudName = null;
+    tenantData.cloudinaryApiKey = null;
+    tenantData.cloudinaryApiSecret = null;
+    tenantData.cloudinaryFolder = null;
+  } else if (cloudinaryApiSecret) {
+    tenantData.cloudinaryApiSecret = encryptSecret(cloudinaryApiSecret);
+  }
+
   const tenant = Object.keys(tenantData).length
     ? await prisma.tenant.update({ where: { id: ctx.tenantId }, data: tenantData })
     : await prisma.tenant.findUnique({ where: { id: ctx.tenantId } });
@@ -44,7 +76,7 @@ export const PATCH = withErrorHandling(async (req) => {
   if (hasBranchData) {
     const targetId = branchId ?? ctx.branchId;
     branch = await prisma.branch.update({
-      where: { id: targetId },
+      where: { id: targetId, tenantId: ctx.tenantId },
       data: {
         ...(branchName !== undefined ? { name: branchName } : {}),
         ...(branchAddress !== undefined ? { address: branchAddress } : {}),
@@ -53,5 +85,5 @@ export const PATCH = withErrorHandling(async (req) => {
       },
     });
   }
-  return Response.json({ tenant, branch });
+  return Response.json({ tenant: sanitizeTenant(tenant), branch });
 });

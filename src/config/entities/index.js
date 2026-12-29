@@ -133,6 +133,7 @@ export const ENTITIES = {
       { key: 'phone', label: 'Teléfono' },
       { key: 'balance', label: 'Saldo', type: 'currency' },
     ],
+    copyAction: { field: 'accountNumber', digitsOnly: true },
     fields: [
       { name: 'name', label: 'Nombre', type: 'text', required: true },
       { name: 'accountNumber', label: 'Número de cuenta / banco', type: 'text' },
@@ -153,6 +154,7 @@ export const ENTITIES = {
       delete: 'games:delete',
     },
     searchFields: ['name'],
+    defaultOrder: { name: 'asc' },
     schema: z.object({ name: z.string().min(1).max(100) }),
     columns: [{ key: 'name', label: 'Nombre', primary: true }],
     fields: [{ name: 'name', label: 'Nombre', type: 'text', required: true }],

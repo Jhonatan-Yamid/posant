@@ -1,9 +1,15 @@
 import prisma from '@/infrastructure/db/prisma/client';
 import { BaseRepository } from '@/infrastructure/db/prisma/base-repository';
-import { badRequest } from '@/core/errors';
+import { badRequest, conflict, notFound } from '@/core/errors';
 import { guard } from '@/core/tenancy/context';
 import { withErrorHandling } from '@/core/errors';
 import { getEntity } from '@/config/entities';
+
+function mapWriteError(error) {
+  if (error?.code === 'P2002') throw conflict('Ya existe un registro con esos datos', { target: error.meta?.target });
+  if (error?.code === 'P2025') throw notFound('Registro no encontrado');
+  throw error;
+}
 
 function parsePagination(searchParams) {
   const page = Math.max(Number(searchParams.get('page') || 1) || 1, 1);
@@ -53,7 +59,7 @@ export function createCrudHandlers(config, overrides = {}) {
       repo.delegate.findMany({
         where,
         include: config.include,
-        orderBy: config.defaultOrder ?? { createdAt: 'desc' },
+        orderBy: config.defaultOrder ?? { id: 'desc' },
         skip,
         take,
       }),
@@ -68,9 +74,14 @@ export function createCrudHandlers(config, overrides = {}) {
     const body = await req.json().catch(() => {
       throw badRequest('JSON inválido');
     });
-    const created = overrides.create
-      ? await overrides.create(ctx, body)
-      : await repo.create(ctx, { data: config.schema.parse(body), include: config.include });
+    let created;
+    try {
+      created = overrides.create
+        ? await overrides.create(ctx, body)
+        : await repo.create(ctx, { data: config.schema.parse(body), include: config.include });
+    } catch (error) {
+      mapWriteError(error);
+    }
     return Response.json({ item: config.serialize ? config.serialize(created) : created }, { status: 201 });
   });
 
@@ -89,9 +100,14 @@ export function createCrudHandlers(config, overrides = {}) {
     const body = await req.json().catch(() => {
       throw badRequest('JSON inválido');
     });
-    const updated = overrides.update
-      ? await overrides.update(ctx, id, body)
-      : await repo.update(ctx, { where: { id: Number(id) }, data: config.schema.partial().parse(body), include: config.include });
+    let updated;
+    try {
+      updated = overrides.update
+        ? await overrides.update(ctx, id, body)
+        : await repo.update(ctx, { where: { id: Number(id) }, data: config.schema.partial().parse(body), include: config.include });
+    } catch (error) {
+      mapWriteError(error);
+    }
     return Response.json({ item: config.serialize ? config.serialize(updated) : updated });
   });
 

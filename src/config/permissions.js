@@ -72,17 +72,17 @@ export function can(role, permission) {
 }
 
 export const NAV_ITEMS = [
-  { href: '/pos', label: 'Ventas', icon: 'ShoppingBag', permission: 'sales:create', tab: true },
-  { href: '/inventory', label: 'Inventario', icon: 'Boxes', permission: 'inventory:read', tab: true },
+  { href: '/sales', label: 'Ventas del día', icon: 'Receipt', permission: 'sales:read', tab: true },
+  { href: '/pos', label: 'Ventas', icon: 'Plus', permission: 'sales:create', tab: true, center: true },
   { href: '/more', label: 'Más', icon: 'LayoutGrid', permission: 'settings:read', tab: true },
 ];
 
 export const MORE_ITEMS = [
+  { href: '/inventory', label: 'Inventario', icon: 'Boxes', permission: 'inventory:read' },
   { href: '/categories', label: 'Categorías', icon: 'Tags', permission: 'categories:read' },
   { href: '/products', label: 'Productos', icon: 'Package', permission: 'products:read' },
   { href: '/ingredients', label: 'Ingredientes', icon: 'Leaf', permission: 'ingredients:read' },
   { href: '/providers', label: 'Proveedores', icon: 'Truck', permission: 'providers:read' },
-  { href: '/sales', label: 'Ventas del día', icon: 'Receipt', permission: 'sales:read' },
   { href: '/pricing', label: 'Borrador de precios', icon: 'Tags', permission: 'pricing:read' },
   { href: '/reports', label: 'Reportes', icon: 'BarChart3', permission: 'reports:read' },
   { href: '/users', label: 'Usuarios', icon: 'Users', permission: 'users:read' },

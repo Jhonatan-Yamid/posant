@@ -9,6 +9,9 @@ import { expectedTotalsFromSales } from '@/core/cash/expected-totals';
 import { businessDayKey, businessDayRangeFromKey, isDateKey } from '@/lib/business-day';
 import { buildSalePipeline } from '@/modules/pipelines/sale-pipeline';
 
+// DB remota puede tardar varios segundos por query; evita P2028 en transacciones interactivas.
+const TX_OPTIONS = { maxWait: 10000, timeout: 30000 };
+
 const additionSchema = z.object({
   additionId: z.number().int().positive().nullable().optional(),
   name: z.string().min(1).max(120),
@@ -200,7 +203,7 @@ export async function createSale(ctx, rawInput) {
       },
     });
     return { sale: full, warnings: inventoryResult[0]?.warnings ?? [] };
-  });
+  }, TX_OPTIONS);
 
   const tenant = await prisma.tenant.findUnique({ where: { id: ctx.tenantId } });
   const branch = await prisma.branch.findFirst({ where: { id: ctx.branchId, tenantId: ctx.tenantId } });
@@ -256,7 +259,7 @@ export async function paySale(ctx, saleId, rawInput) {
       include: { products: { include: { additions: true, product: { include: { category: true } } } }, payments: true },
     });
     return flattenSaleCategories(paid);
-  });
+  }, TX_OPTIONS);
 }
 
 export async function updateSale(ctx, saleId, rawInput) {
@@ -354,7 +357,7 @@ export async function updateSale(ctx, saleId, rawInput) {
       },
       warnings: invResult[0]?.warnings ?? [],
     };
-  });
+  }, TX_OPTIONS);
 }
 
 export async function recalculateCashSession(tx, ctx, sessionId) {
@@ -428,7 +431,7 @@ export async function voidSale(ctx, saleId, rawReason) {
 
     await recalculateCashSession(tx, ctx, sale.cashSessionId);
     return voided;
-  });
+  }, TX_OPTIONS);
 }
 
 export async function listSales(ctx, { date, from, to, status, page = 1, limit = 50 } = {}) {
