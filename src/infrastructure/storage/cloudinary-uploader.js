@@ -1,4 +1,4 @@
-import { createHmac, randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { badRequest } from '@/core/errors';
 import { decryptSecret } from '@/core/security/secret-box';
 
@@ -17,13 +17,17 @@ export function getCloudinaryConfig(tenant) {
   };
 }
 
+// Cloudinary firma SHA-1 del string ordenado de parámetros + API secret, sin delimitador.
+// Excluye file, cloud_name, resource_type, api_key y signature (documentación de autenticación).
+const UNSIGNED_PARAMS = new Set(['file', 'cloud_name', 'resource_type', 'api_key', 'signature']);
+
 export function signCloudinaryParams(params, apiSecret) {
   const toSign = Object.keys(params)
-    .filter((key) => key !== 'file' && key !== 'api_key' && key !== 'signature' && params[key] != null && params[key] !== '')
+    .filter((key) => !UNSIGNED_PARAMS.has(key) && params[key] != null && params[key] !== '')
     .sort()
     .map((key) => `${key}=${params[key]}`)
     .join('&');
-  return createHmac('sha1', apiSecret).update(toSign).digest('hex');
+  return createHash('sha1').update(`${toSign}${apiSecret}`, 'utf8').digest('hex');
 }
 
 export function publicIdFromCloudinaryUrl(imageUrl, cloudName) {
@@ -69,7 +73,6 @@ export async function uploadProviderReceipt(config, image) {
     public_id: publicId,
     timestamp,
     overwrite: 'false',
-    resource_type: 'image',
   };
   const signature = signCloudinaryParams(params, config.apiSecret);
   const form = new FormData();
@@ -133,8 +136,9 @@ export async function testCloudinaryConfig(config) {
     throw badRequest('No se pudo conectar con Cloudinary');
   }
   const data = await res.json().catch(() => ({}));
-  // Sin archivo Cloudinary responde 400 "No file provided"; cualquier otro error indica credenciales inválidas.
-  if (data.error?.message && !/no file provided/i.test(data.error.message)) {
+  // Sin archivo Cloudinary responde 400 "Missing required parameter - file" (o "No file provided");
+  // cualquier otro error (p. ej. Invalid Signature) indica credenciales inválidas.
+  if (data.error?.message && !/no file provided|missing required parameter\s*-\s*file/i.test(data.error.message)) {
     throw badRequest(data.error.message);
   }
   return true;

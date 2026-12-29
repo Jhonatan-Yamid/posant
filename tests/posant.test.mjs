@@ -18,6 +18,7 @@ import { extractAccountDigits } from '@/core/providers/account-number';
 import { encryptSecret, decryptSecret, isEncryptedSecret } from '@/core/security/secret-box';
 import {
   signCloudinaryParams, publicIdFromCloudinaryUrl, isCloudinaryImageUrl, parseReceiptImage,
+  testCloudinaryConfig,
 } from '@/infrastructure/storage/cloudinary-uploader';
 import { NAV_ITEMS, MORE_ITEMS } from '@/config/permissions';
 import { getEntity } from '@/config/entities';
@@ -503,12 +504,20 @@ test('SPEC-0009: cuentas solo dígitos, secreto cifrado y firma/URL de Cloudinar
     assert.equal(decryptSecret('texto-plano'), null);
     assert.equal(decryptSecret(sealed.slice(0, -2) + 'XX'), null, 'Tag inválido no devuelve secreto');
 
+    // Vectores oficiales de Cloudinary (SHA-1 del string ordenado + api secret).
     assert.equal(
-      signCloudinaryParams({ timestamp: 1, folder: 'a/b', api_key: 'IGNORAR', file: 'IGNORAR' }, 'secreto'),
-      signCloudinaryParams({ folder: 'a/b', timestamp: 1 }, 'secreto'),
-      'Firma independiente del orden y sin api_key/file'
+      signCloudinaryParams({ timestamp: 1315060510 }, 'abcd'),
+      'a21ad0f63beb4de2e5575204b79ab90bffb02c10'
     );
-    assert.equal(signCloudinaryParams({ timestamp: 1 }, 'secreto').length, 40);
+    assert.equal(
+      signCloudinaryParams({
+        eager: 'w_400,h_300,c_pad|w_260,h_200,c_crop',
+        public_id: 'sample_image',
+        timestamp: 1315060510,
+        file: 'IGNORAR', cloud_name: 'demo', resource_type: 'image', api_key: '1234',
+      }, 'abcd'),
+      'bfd09f95f331f558cbd1320e67aa8d488770583e'
+    );
   } finally {
     if (previousSecret === undefined) delete process.env.NEXTAUTH_SECRET;
     else process.env.NEXTAUTH_SECRET = previousSecret;
@@ -524,6 +533,26 @@ test('SPEC-0009: cuentas solo dígitos, secreto cifrado y firma/URL de Cloudinar
   const png = parseReceiptImage('data:image/png;base64,iVBORw0KGgo=', 'demo-cloud');
   assert.equal(png.kind, 'data');
   assert.equal(png.mime, 'image/png');
+});
+
+test('SPEC-0009: prueba de conexión acepta ausencia de archivo y rechaza firma inválida', async () => {
+  const originalFetch = globalThis.fetch;
+  const config = { cloudName: 'demo', apiKey: '1234', apiSecret: 'abcd', folder: 'posant/tenant-1/providers' };
+  try {
+    globalThis.fetch = async () => ({
+      ok: false,
+      json: async () => ({ error: { message: 'Missing required parameter - file' } }),
+    });
+    assert.equal(await testCloudinaryConfig(config), true);
+
+    globalThis.fetch = async () => ({
+      ok: false,
+      json: async () => ({ error: { message: 'Invalid Signature abc. String to sign - \'timestamp=1\'' } }),
+    });
+    await assert.rejects(() => testCloudinaryConfig(config), /Invalid Signature/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
 
 // 15. SPEC-0009: configuración declarativa de navegación, juegos y copia de cuenta
