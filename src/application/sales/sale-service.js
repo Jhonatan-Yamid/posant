@@ -4,6 +4,7 @@ import { badRequest, conflict, notFound } from '@/core/errors';
 import { requirePermission } from '@/core/tenancy/context';
 import { calculateChange, calculateSaleTotals, roundMoney, splitPayments } from '@/core/sales/pricing';
 import { ORDER_TYPES } from '@/core/sales/order-types';
+import { MAX_TABLE_REFERENCE_LENGTH, normalizeTableReference } from '@/core/sales/table-reference';
 import { expectedTotalsFromSales } from '@/core/cash/expected-totals';
 import { businessDayKey, businessDayRangeFromKey, isDateKey } from '@/lib/business-day';
 import { buildSalePipeline } from '@/modules/pipelines/sale-pipeline';
@@ -25,7 +26,7 @@ const itemSchema = z.object({
 export const saleSchema = z.object({
   items: z.array(itemSchema).min(1, 'Agregue al menos un producto'),
   gameId: z.number().int().positive().nullable().optional(),
-  table: z.string().max(40).optional(),
+  table: z.string().max(MAX_TABLE_REFERENCE_LENGTH).optional(),
   orderType: z.enum(ORDER_TYPES).default('DINE_IN'),
   deliveryAddress: z.string().max(300).nullable().optional(),
   generalObservation: z.string().max(1000).nullable().optional(),
@@ -56,6 +57,16 @@ function validateCapabilities(ctx, data) {
   if (data.orderType === 'DELIVERY' && !data.deliveryAddress) {
     throw badRequest('La dirección de domicilio es obligatoria');
   }
+}
+
+function assertTableReference(ctx, data) {
+  const result = normalizeTableReference({
+    orderType: data.orderType,
+    table: data.table,
+    usesTables: ctx.capabilities?.usesTables ?? false,
+  });
+  if (result.error) throw badRequest(result.error);
+  return result.value;
 }
 
 async function loadEnrichedItems(tx, ctx, items) {
@@ -110,6 +121,7 @@ export async function createSale(ctx, rawInput) {
   requirePermission(ctx, 'sales:create');
   const data = saleSchema.parse(rawInput);
   validateCapabilities(ctx, data);
+  const table = assertTableReference(ctx, data);
 
   const pipeline = buildSalePipeline(ctx);
   const result = await prisma.$transaction(async (tx) => {
@@ -131,7 +143,7 @@ export async function createSale(ctx, rawInput) {
         gameId: data.gameId ?? null,
         status: data.payNow ? 'PAID' : 'OPEN',
         orderType: data.orderType,
-        table: data.table ?? '',
+        table,
         deliveryAddress: data.deliveryAddress ?? null,
         generalObservation: data.generalObservation ?? null,
         discountPercent: data.discountPercent,
@@ -232,7 +244,7 @@ export async function paySale(ctx, saleId, rawInput) {
     const total = roundMoney(input.discountPercent != null ? (sale.subtotal * (100 - input.discountPercent)) / 100 : sale.totalAmount);
     const paymentResult = await createSalePayments(tx, ctx, sale.id, total, input);
 
-    return tx.sale.update({
+    const paid = await tx.sale.update({
       where: { id: sale.id },
       data: {
         status: 'PAID',
@@ -241,8 +253,9 @@ export async function paySale(ctx, saleId, rawInput) {
         paymentType: input.paymentType,
         ...paymentResult,
       },
-      include: { products: { include: { additions: true, product: true } }, payments: true },
+      include: { products: { include: { additions: true, product: { include: { category: true } } } }, payments: true },
     });
+    return flattenSaleCategories(paid);
   });
 }
 
@@ -270,6 +283,10 @@ export async function updateSale(ctx, saleId, rawInput) {
     if (sale.status === 'PAID' && ctx.role !== 'ADMIN') {
       throw conflict('Solo ADMIN puede editar una venta ya cobrada');
     }
+    const table = assertTableReference(ctx, {
+      orderType: data.orderType ?? sale.orderType,
+      table: data.table !== undefined ? data.table : sale.table,
+    });
 
     // Reverse current deduction, then apply new deduction atomically.
     await pipeline.run('onVoid', { tx, sale, products: sale.products });
@@ -310,7 +327,7 @@ export async function updateSale(ctx, saleId, rawInput) {
 
     let updateData = {
       gameId: data.gameId !== undefined ? data.gameId : sale.gameId,
-      table: data.table !== undefined ? data.table : sale.table,
+      table,
       orderType: data.orderType ?? sale.orderType,
       deliveryAddress: data.deliveryAddress !== undefined ? data.deliveryAddress : sale.deliveryAddress,
       generalObservation: data.generalObservation !== undefined ? data.generalObservation : sale.generalObservation,

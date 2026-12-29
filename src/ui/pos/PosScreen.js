@@ -3,23 +3,18 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Search, Plus, Minus, ChevronDown, ChevronRight, Copy,
-  Wallet, X, AlertTriangle, Send, Share2,
+  Wallet, X, AlertTriangle, Send,
 } from 'lucide-react';
 import { useApp } from '@/ui/layout/AppProvider';
-import { can } from '@/config/permissions';
 import { ORDER_TYPES as ORDER_TYPE_VALUES } from '@/core/sales/order-types';
+import { normalizeTableReference, tableInputValue, TAKEAWAY_PREFIX } from '@/core/sales/table-reference';
+import SaleCheckoutModal from '@/ui/sales/SaleCheckoutModal';
 
 const ORDER_TYPES = [
   { value: ORDER_TYPE_VALUES[0], label: 'En mesa' },
   { value: ORDER_TYPE_VALUES[1], label: 'Para llevar' },
   { value: ORDER_TYPE_VALUES[2], label: 'Domicilio' },
   { value: ORDER_TYPE_VALUES[3], label: 'Mixto' },
-];
-const PAY_METHODS = [
-  { value: 'CASH', label: 'Efectivo' },
-  { value: 'TRANSFER', label: 'Transferencia' },
-  { value: 'CARD', label: 'Datáfono' },
-  { value: 'MIXED', label: 'Mixto' },
 ];
 const MAX_UNITS_PER_ADD = 100;
 
@@ -74,13 +69,10 @@ export default function PosScreen() {
     orderType: 'DINE_IN',
     deliveryAddress: '',
     generalObservation: '',
-    discountPercent: 0,
   });
   const [saving, setSaving] = useState(false);
   const [editingSaleId, setEditingSaleId] = useState(null);
-  const [lastSale, setLastSale] = useState(null);
-  const [payOpen, setPayOpen] = useState(false);
-  const [pay, setPay] = useState({ paymentType: 'CASH', cashReceived: '', mixedCash: '', mixedCard: '', mixedTrans: '' });
+  const [checkoutSale, setCheckoutSale] = useState(null);
   const [notice, setNotice] = useState(null);
   const searchRef = useRef(null);
   const addQtyRef = useRef(null);
@@ -98,11 +90,6 @@ export default function PosScreen() {
         .then((r) => r.json())
         .then((d) => setProducts(d.items ?? []))
         .catch(() => {});
-      try {
-        const saved = JSON.parse(localStorage.getItem('posant:lastClose') || '{}');
-        setCloseForm((f) => ({ ...f, table: saved.table ?? '', orderType: saved.orderType ?? 'DINE_IN', gameId: saved.gameId ?? '' }));
-      } catch {}
-
       const saleId = new URLSearchParams(window.location.search).get('sale');
       if (saleId) {
         setEditingSaleId(Number(saleId));
@@ -113,11 +100,10 @@ export default function PosScreen() {
             const s = d.item;
             setCloseForm({
               gameId: s.gameId ? String(s.gameId) : '',
-              table: s.table ?? '',
+              table: tableInputValue({ orderType: s.orderType, table: s.table }),
               orderType: s.orderType,
               deliveryAddress: s.deliveryAddress ?? '',
               generalObservation: s.generalObservation ?? '',
-              discountPercent: s.discountPercent ?? 0,
             });
             const units = [];
             for (const sp of s.products) {
@@ -188,9 +174,8 @@ export default function PosScreen() {
   );
 
   const unitCount = items.length;
-  const subtotal = items.reduce((s, i) => s + lineTotal(i), 0);
-  const discount = (subtotal * Number(closeForm.discountPercent || 0)) / 100;
-  const total = subtotal - discount;
+  const total = items.reduce((s, i) => s + lineTotal(i), 0);
+  const tablePreview = normalizeTableReference({ orderType: closeForm.orderType, table: closeForm.table }).value;
 
   const pendingQty = () => {
     const n = Math.round(Number(addQty));
@@ -496,6 +481,15 @@ export default function PosScreen() {
 
   const saveOrder = async () => {
     if (!items.length) return;
+    const tableReference = normalizeTableReference({
+      orderType: closeForm.orderType,
+      table: closeForm.table,
+      usesTables: capabilities.usesTables,
+    });
+    if (tableReference.error) {
+      setNotice({ type: 'error', text: tableReference.error });
+      return;
+    }
     setSaving(true);
     setNotice(null);
     try {
@@ -507,12 +501,12 @@ export default function PosScreen() {
           observation: i.observation || null,
           additions: i.additions.map((a) => ({ additionId: a.additionId ?? null, name: a.name, price: a.price })),
         })),
-        table: capabilities.usesTables ? closeForm.table : '',
+        table: tableReference.value,
         gameId: capabilities.usesGames && closeForm.gameId ? Number(closeForm.gameId) : null,
         orderType: closeForm.orderType,
         deliveryAddress: closeForm.orderType === 'DELIVERY' ? closeForm.deliveryAddress : null,
         generalObservation: closeForm.generalObservation || null,
-        discountPercent: can(role, 'sales:discount') ? Number(closeForm.discountPercent || 0) : 0,
+        discountPercent: 0,
       };
       const res = await fetch(editingSaleId ? `/api/sales/${editingSaleId}` : '/api/sales', {
         method: editingSaleId ? 'PATCH' : 'POST',
@@ -524,12 +518,8 @@ export default function PosScreen() {
         if (res.status === 409 && /abrir caja/i.test(data.error?.message ?? '')) setCashSession(null);
         throw new Error(data.error?.message ?? 'No se pudo guardar la comanda');
       }
-      localStorage.setItem(
-        'posant:lastClose',
-        JSON.stringify({ table: closeForm.table, orderType: closeForm.orderType, gameId: closeForm.gameId })
-      );
       const savedSale = data.sale ?? data.item;
-      setLastSale(savedSale);
+      setCheckoutSale(savedSale);
       setEditingSaleId(null);
       setItems([]);
       setProductQtyDrafts({});
@@ -541,52 +531,19 @@ export default function PosScreen() {
       setAdditionOpen({});
       setQ('');
       setAddQty('1');
-      setCloseForm((f) => ({ ...f, generalObservation: '', deliveryAddress: '', discountPercent: 0 }));
-      setPay((p) => ({ ...p, cashReceived: String(Math.ceil(savedSale.totalAmount / 1000) * 1000 || '') }));
+      // En mesa arranca siempre vacío (sin recordar última mesa).
+      setCloseForm((f) => ({ ...f, table: '', generalObservation: '', deliveryAddress: '' }));
       setNotice({
         type: data.warnings?.length ? 'warn' : 'ok',
         text: data.warnings?.length ? data.warnings.join(' · ') : `Comanda #${savedSale.id} guardada`,
       });
       window.history.replaceState({}, '', '/pos');
-      setPayOpen(true);
     } catch (e) {
       setNotice({ type: 'error', text: e.message });
     } finally {
       setSaving(false);
     }
   };
-
-  const submitPayment = async () => {
-    if (!lastSale) return;
-    setSaving(true);
-    try {
-      const body = { paymentType: pay.paymentType };
-      if (pay.paymentType === 'CASH') body.cashReceived = Number(pay.cashReceived || 0);
-      if (pay.paymentType === 'MIXED') {
-        body.payments = [
-          { method: 'CASH', amount: Number(pay.mixedCash || 0) },
-          { method: 'CARD', amount: Number(pay.mixedCard || 0) },
-          { method: 'TRANSFER', amount: Number(pay.mixedTrans || 0) },
-        ].filter((p) => p.amount > 0);
-      }
-      const res = await fetch(`/api/sales/${lastSale.id}/pay`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error?.message ?? 'No se pudo cobrar');
-      setLastSale(data.item);
-      setNotice({ type: 'ok', text: `Cobrada #${data.item.id} · Cambio ${money(data.item.changeAmount)}` });
-    } catch (e) {
-      setNotice({ type: 'error', text: e.message });
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const cashChange =
-    pay.paymentType === 'CASH' ? Math.max(0, Number(pay.cashReceived || 0) - Number(lastSale?.totalAmount ?? 0)) : 0;
 
   // Apertura obligatoria a pantalla completa antes de cualquier venta/comanda.
   if (cashSession === undefined) {
@@ -946,35 +903,9 @@ export default function PosScreen() {
         )}
       </div>
 
-      {/* 5. Cierre de comanda */}
+      {/* 5. Cierre de comanda: tipo de pedido -> mesa/referencia -> dirección -> juego -> observaciones */}
       <div className="card p-4 space-y-3">
         <h3 className="font-extrabold text-sm">Cierre de comanda</h3>
-
-        {capabilities.usesGames && games.length > 0 && (
-          <div>
-            <label className="block text-xs font-semibold text-muted mb-1">Juego de mesa</label>
-            <select
-              value={closeForm.gameId}
-              onChange={(e) => setCloseForm((f) => ({ ...f, gameId: e.target.value }))}
-              className="w-full rounded-2xl bg-surface2 border border-line px-4 py-3 text-sm"
-            >
-              <option value="">Sin juego</option>
-              {games.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
-            </select>
-          </div>
-        )}
-
-        {capabilities.usesTables && (
-          <div>
-            <label className="block text-xs font-semibold text-muted mb-1">Número de mesa</label>
-            <input
-              value={closeForm.table}
-              onChange={(e) => setCloseForm((f) => ({ ...f, table: e.target.value }))}
-              placeholder="Ej. 4"
-              className="w-full rounded-2xl bg-surface2 border border-line px-4 py-3 text-sm"
-            />
-          </div>
-        )}
 
         <div>
           <label className="block text-xs font-semibold text-muted mb-1">Tipo de pedido</label>
@@ -994,6 +925,36 @@ export default function PosScreen() {
           </div>
         </div>
 
+        {capabilities.usesTables && closeForm.orderType !== 'DELIVERY' && (
+          <div>
+            <label className="block text-xs font-semibold text-muted mb-1">
+              {closeForm.orderType === 'TAKEAWAY' ? 'Número de mesa / referencia' : 'Número de mesa'}
+              {closeForm.orderType !== 'TAKEAWAY' && ' *'}
+            </label>
+            {closeForm.orderType === 'TAKEAWAY' ? (
+              <>
+                <div className="pill flex items-center gap-2 px-3">
+                  <span className="text-xs font-bold text-muted shrink-0">{TAKEAWAY_PREFIX}</span>
+                  <input
+                    value={closeForm.table}
+                    onChange={(e) => setCloseForm((f) => ({ ...f, table: e.target.value }))}
+                    placeholder="Ej. señor chaqueta roja"
+                    className="bg-transparent outline-none py-3 w-full text-sm"
+                  />
+                </div>
+                <p className="text-[11px] text-muted mt-1">Se guardará e imprimirá: “{tablePreview}”</p>
+              </>
+            ) : (
+              <input
+                value={closeForm.table}
+                onChange={(e) => setCloseForm((f) => ({ ...f, table: e.target.value }))}
+                placeholder="Ej. 4"
+                className="w-full rounded-2xl bg-surface2 border border-line px-4 py-3 text-sm"
+              />
+            )}
+          </div>
+        )}
+
         {capabilities.usesDeliveryAddress && closeForm.orderType === 'DELIVERY' && (
           <input
             value={closeForm.deliveryAddress}
@@ -1001,6 +962,20 @@ export default function PosScreen() {
             placeholder="Dirección de domicilio"
             className="w-full rounded-2xl bg-surface2 border border-line px-4 py-3 text-sm"
           />
+        )}
+
+        {capabilities.usesGames && games.length > 0 && (
+          <div>
+            <label className="block text-xs font-semibold text-muted mb-1">Juego de mesa</label>
+            <select
+              value={closeForm.gameId}
+              onChange={(e) => setCloseForm((f) => ({ ...f, gameId: e.target.value }))}
+              className="w-full rounded-2xl bg-surface2 border border-line px-4 py-3 text-sm"
+            >
+              <option value="">Sin juego</option>
+              {games.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
+            </select>
+          </div>
         )}
 
         {capabilities.usesKitchenNotes && (
@@ -1011,20 +986,6 @@ export default function PosScreen() {
             rows={2}
             className="w-full rounded-2xl bg-surface2 border border-line px-4 py-3 text-sm"
           />
-        )}
-
-        {can(role, 'sales:discount') && (
-          <div className="flex items-center gap-3">
-            <label className="text-xs font-semibold text-muted">Descuento %</label>
-            <input
-              type="number"
-              min="0"
-              max="100"
-              value={closeForm.discountPercent}
-              onChange={(e) => setCloseForm((f) => ({ ...f, discountPercent: e.target.value }))}
-              className="w-24 rounded-xl bg-surface2 border border-line px-3 py-2 text-sm"
-            />
-          </div>
         )}
 
         <div className="flex items-center justify-between pt-2 border-t border-line">
@@ -1046,113 +1007,17 @@ export default function PosScreen() {
         )}
       </div>
 
-      {/* Cobro (flujo dedicado tras Guardar) */}
-      {payOpen && lastSale && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-end md:items-center justify-center p-0 md:p-4">
-          <div className="bg-surface border border-line w-full md:max-w-md rounded-t-3xl md:rounded-3xl overflow-hidden">
-            <div className="flex items-center justify-between px-5 py-4 border-b border-line">
-              <h2 className="font-extrabold flex items-center gap-2"><Wallet size={18} /> Cobro #{lastSale.id}</h2>
-              <button type="button" onClick={() => setPayOpen(false)} className="touch rounded-xl" aria-label="Cerrar">
-                <X size={20} />
-              </button>
-            </div>
-            <div className="p-5 space-y-4">
-              <div className="text-center rounded-2xl bg-surface2 p-4">
-                <div className="text-xs text-muted">Total a cobrar</div>
-                <div className="text-3xl font-extrabold">{money(lastSale.totalAmount)}</div>
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                {PAY_METHODS.map((m) => (
-                  <button
-                    key={m.value}
-                    type="button"
-                    onClick={() => setPay((p) => ({ ...p, paymentType: m.value }))}
-                    className={`touch rounded-2xl text-xs font-bold border ${
-                      pay.paymentType === m.value ? 'bg-accent text-accentink border-accent' : 'bg-surface2 border-line'
-                    }`}
-                  >
-                    {m.label}
-                  </button>
-                ))}
-              </div>
-
-              {pay.paymentType === 'CASH' && (
-                <div className="space-y-2">
-                  <label className="text-xs font-bold text-muted">Efectivo recibido</label>
-                  <input
-                    type="number"
-                    value={pay.cashReceived}
-                    onChange={(e) => setPay((p) => ({ ...p, cashReceived: e.target.value }))}
-                    className="w-full rounded-2xl bg-surface2 border border-line px-4 py-3 text-lg font-bold"
-                  />
-                  <div className="flex gap-2 flex-wrap">
-                    {[lastSale.totalAmount, 20000, 50000, 100000].map((v, idx) => (
-                      <button
-                        key={idx}
-                        type="button"
-                        onClick={() => setPay((p) => ({ ...p, cashReceived: String(v) }))}
-                        className="touch px-3 rounded-xl bg-surface2 border border-line text-xs font-semibold"
-                      >
-                        {idx === 0 ? 'Exacto' : money(v)}
-                      </button>
-                    ))}
-                  </div>
-                  <div className="rounded-2xl bg-accent/30 px-4 py-3 flex justify-between font-bold text-sm">
-                    <span>Cambio / devuelta</span>
-                    <span>{money(cashChange)}</span>
-                  </div>
-                </div>
-              )}
-
-              {pay.paymentType === 'MIXED' && (
-                <div className="space-y-2">
-                  {[
-                    ['mixedCash', 'Efectivo'],
-                    ['mixedCard', 'Datáfono'],
-                    ['mixedTrans', 'Transferencia'],
-                  ].map(([key, label]) => (
-                    <div key={key} className="flex items-center gap-2">
-                      <span className="text-xs font-semibold text-muted w-28">{label}</span>
-                      <input
-                        type="number"
-                        value={pay[key]}
-                        onChange={(e) => setPay((p) => ({ ...p, [key]: e.target.value }))}
-                        className="flex-1 rounded-xl bg-surface2 border border-line px-3 py-2 text-sm"
-                      />
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              <div className="flex gap-2">
-                <button type="button" onClick={() => setPayOpen(false)} className="touch flex-1 rounded-2xl bg-surface2 font-semibold">
-                  Cerrar
-                </button>
-                {can(role, 'sales:print') && (
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      const r = await fetch(`/api/sales/${lastSale.id}/ticket`);
-                      const d = await r.json();
-                      window.open(d.whatsappUrl, '_blank');
-                    }}
-                    className="touch rounded-2xl bg-surface2 border border-line px-4 flex items-center gap-1 text-sm font-semibold"
-                  >
-                    <Share2 size={16} /> Ticket
-                  </button>
-                )}
-                <button
-                  type="button"
-                  disabled={saving || (lastSale.status === 'PAID')}
-                  onClick={submitPayment}
-                  className="touch flex-1 rounded-2xl bg-accent text-accentink font-extrabold disabled:opacity-50"
-                >
-                  {lastSale.status === 'PAID' ? 'Cobrada ✓' : saving ? 'Cobrando...' : 'Cobrar'}
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
+      {/* Modal única de cobro/consulta, compartida con /sales */}
+      {checkoutSale && (
+        <SaleCheckoutModal
+          key={checkoutSale.id}
+          sale={checkoutSale}
+          role={role}
+          onClose={() => setCheckoutSale(null)}
+          onPaid={(paid) =>
+            setNotice({ type: 'ok', text: `Cobrada #${paid.id} · Cambio ${money(paid.changeAmount)}` })
+          }
+        />
       )}
     </div>
   );

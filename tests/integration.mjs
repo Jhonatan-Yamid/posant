@@ -120,7 +120,7 @@ await check('SPEC-0006: sin caja abierta no se vende; WORKER abre; sin botón/hi
   assert.equal(none.body.item, null);
 
   const blocked = await admin.api('/api/sales', { method: 'POST', body: {
-    items: [{ productId: beer.id, quantity: 1 }], payNow: true, paymentType: 'CASH',
+    items: [{ productId: beer.id, quantity: 1 }], table: '4', payNow: true, paymentType: 'CASH',
   } });
   assert.equal(blocked.status, 409, JSON.stringify(blocked.body));
   assert.match(blocked.body?.error?.message ?? '', /abrir caja/i);
@@ -153,7 +153,7 @@ await check('WORKER POST /api/products y /api/categories → 403', async () => {
 
 await check('WORKER descuento en venta → 403', async () => {
   const res = await worker.api('/api/sales', { method: 'POST', body: {
-    items: [{ productId: beer.id, quantity: 1 }], discountPercent: 10, payNow: true,
+    items: [{ productId: beer.id, quantity: 1 }], table: '4', discountPercent: 10, payNow: true,
   } });
   assert.equal(res.status, 403, JSON.stringify(res.body));
 });
@@ -168,7 +168,7 @@ await check('Receta hamburguesa x2 revierte todo si falta pan (BLOCK)', async ()
   await db.ingredient.update({ where: { id: pan.id }, data: { stock: 1 } });
   try {
     const res = await admin.api('/api/sales', { method: 'POST', body: {
-      items: [{ productId: burger.id, quantity: 2 }], payNow: true, paymentType: 'CASH',
+      items: [{ productId: burger.id, quantity: 2 }], table: '4', payNow: true, paymentType: 'CASH',
     } });
     assert.equal(res.status, 409, JSON.stringify(res.body));
     assert.match(res.body?.error?.message ?? '', /Pan brioche/);
@@ -182,7 +182,7 @@ await check('Receta hamburguesa x2 revierte todo si falta pan (BLOCK)', async ()
 await check('Cerveza sin receta descuenta 2 unidades de Product.stock', async () => {
   const before = beer.stock;
   const res = await admin.api('/api/sales', { method: 'POST', body: {
-    items: [{ productId: beer.id, quantity: 2 }], payNow: true, paymentType: 'CASH', cashReceived: 20000,
+    items: [{ productId: beer.id, quantity: 2 }], table: '4', payNow: true, paymentType: 'CASH', cashReceived: 20000,
   } });
   assert.equal(res.status, 201, JSON.stringify(res.body));
   assert.equal(res.body.sale.changeAmount, 7000);
@@ -202,7 +202,7 @@ await check('$50.000 efectivo sobre $38.500 → changeAmount = 11500', async () 
   beforeIngredients = before;
   const res = await admin.api('/api/sales', { method: 'POST', body: {
     items: [{ productId: burger.id, quantity: 2, additions: [{ name: 'Extra queso', price: 750 }] }],
-    payNow: true, paymentType: 'CASH', cashReceived: 50000,
+    table: '4', payNow: true, paymentType: 'CASH', cashReceived: 50000,
   } });
   assert.equal(res.status, 201, JSON.stringify(res.body));
   assert.equal(res.body.sale.subtotal, 38500);
@@ -242,6 +242,7 @@ await check('Anulación ADMIN repone stock con SALE_REVERSAL / VOID_SALE:<id>', 
 await check('SPEC-0003: venta con orderType MIXED persiste y se edita', async () => {
   const res = await admin.api('/api/sales', { method: 'POST', body: {
     items: [{ productId: beer.id, quantity: 3 }],
+    table: '5',
     orderType: 'MIXED',
     payNow: true,
     paymentType: 'CASH',
@@ -270,6 +271,7 @@ await check('SPEC-0004: unidades del mismo producto con adiciones y observación
       { productId: burger.id, quantity: 1, additions: [{ additionId: tocino.id, name: tocino.name, price: tocino.price }], observation: 'bien cocida' },
       { productId: burger.id, quantity: 1 },
     ],
+    table: '5',
     orderType: 'MIXED',
     payNow: true,
     paymentType: 'CASH',
@@ -423,6 +425,75 @@ await check('SPEC-0007: /api/sales y /api/sales/today por día operativo 05:00�
     await db.salePayment.deleteMany({ where: { saleId: { in: ids } } });
     await db.sale.deleteMany({ where: { id: { in: ids } } });
   }
+});
+
+await check('SPEC-0008: mesa obligatoria, Para llevar con prefijo impreso y Domicilio sin mesa', async () => {
+  const base = { items: [{ productId: beer.id, quantity: 1 }] };
+  const missingDineIn = await admin.api('/api/sales', { method: 'POST', body: { ...base, orderType: 'DINE_IN' } });
+  assert.equal(missingDineIn.status, 400, JSON.stringify(missingDineIn.body));
+  assert.match(missingDineIn.body?.error?.message ?? '', /mesa/i);
+  const missingMixed = await admin.api('/api/sales', { method: 'POST', body: { ...base, orderType: 'MIXED' } });
+  assert.equal(missingMixed.status, 400, JSON.stringify(missingMixed.body));
+
+  const takeaway = await admin.api('/api/sales', { method: 'POST', body: {
+    ...base, orderType: 'TAKEAWAY', table: 'señor chaqueta roja', generalObservation: 'Sin hielo',
+  } });
+  assert.equal(takeaway.status, 201, JSON.stringify(takeaway.body));
+  assert.equal(takeaway.body.sale.table, 'Para llevar señor chaqueta roja');
+  const stored = await db.sale.findUniqueOrThrow({ where: { id: takeaway.body.sale.id } });
+  assert.equal(stored.table, 'Para llevar señor chaqueta roja');
+  const ticket = await admin.api(`/api/sales/${takeaway.body.sale.id}/ticket`);
+  assert.equal(ticket.status, 200, JSON.stringify(ticket.body));
+  assert.match(ticket.body.text, /Para llevar señor chaqueta roja/);
+
+  const delivery = await admin.api('/api/sales', { method: 'POST', body: {
+    ...base, orderType: 'DELIVERY', deliveryAddress: 'Calle 10 # 20-30', table: '4',
+  } });
+  assert.equal(delivery.status, 201, JSON.stringify(delivery.body));
+  assert.equal(delivery.body.sale.table, '');
+});
+
+await check('SPEC-0008: descuento decidido al cobrar (WORKER 403) y pago mixto con suma exacta', async () => {
+  const created = await admin.api('/api/sales', { method: 'POST', body: {
+    items: [{ productId: beer.id, quantity: 2 }], table: '7', orderType: 'DINE_IN',
+  } });
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  const sale = created.body.sale;
+  assert.equal(sale.discountPercent, 0, 'Al guardar la comanda no se aplica descuento');
+  assert.equal(sale.totalAmount, 2 * Number(beer.price));
+
+  const workerDiscount = await worker.api(`/api/sales/${sale.id}/pay`, {
+    method: 'POST', body: { paymentType: 'CASH', discountPercent: 10, cashReceived: 20000 },
+  });
+  assert.equal(workerDiscount.status, 403, JSON.stringify(workerDiscount.body));
+
+  const badMixed = await admin.api(`/api/sales/${sale.id}/pay`, {
+    method: 'POST', body: { paymentType: 'MIXED', discountPercent: 10,
+      payments: [{ method: 'CASH', amount: 5000 }, { method: 'TRANSFER', amount: 5000 }],
+    },
+  });
+  assert.equal(badMixed.status, 400, JSON.stringify(badMixed.body));
+
+  const expectedTotal = Math.round(2 * Number(beer.price) * 0.9);
+  const cash = 4000;
+  const transfer = expectedTotal - cash;
+  const paid = await admin.api(`/api/sales/${sale.id}/pay`, {
+    method: 'POST', body: { paymentType: 'MIXED', discountPercent: 10,
+      payments: [
+        { method: 'CASH', amount: cash },
+        { method: 'TRANSFER', amount: transfer },
+      ],
+    },
+  });
+  assert.equal(paid.status, 200, JSON.stringify(paid.body));
+  assert.equal(paid.body.item.status, 'PAID');
+  assert.equal(paid.body.item.discountPercent, 10);
+  assert.equal(paid.body.item.totalAmount, expectedTotal);
+  const payments = await db.salePayment.findMany({ where: { saleId: sale.id } });
+  assert.deepEqual(
+    payments.map((p) => [p.method, p.amount]).sort((a, b) => a[0].localeCompare(b[0])),
+    [['CASH', cash], ['TRANSFER', transfer]]
+  );
 });
 
 await check('Aislamiento entre tenants (fruver-demo no ve datos de hierba-mala)', async () => {

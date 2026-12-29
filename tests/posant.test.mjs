@@ -8,7 +8,10 @@ import { getInventoryStrategy } from '@/modules/strategies/inventory';
 import { applyStockChanges } from '@/core/inventory/stock-policy';
 import { calculateChange, calculateSaleTotals, splitPayments } from '@/core/sales/pricing';
 import { ORDER_TYPES } from '@/core/sales/order-types';
-import { formatTicket, buildWhatsAppLink } from '@/infrastructure/printers/thermal';
+import { formatComanda, formatTicket, buildWhatsAppLink } from '@/infrastructure/printers/thermal';
+import { normalizeTableReference, formatTableLine, tableInputValue } from '@/core/sales/table-reference';
+import { groupSaleProducts, groupSaleProductsByCategory } from '@/core/sales/sale-summary';
+import { formatThousands, parseThousands, autofillTransfer } from '@/core/sales/money-input';
 import { enforceTenantScope, runWithTenant } from '@/infrastructure/db/prisma/tenant-guard';
 import { accentInkFor } from '@/lib/theme';
 import {
@@ -388,4 +391,89 @@ test('Promedio móvil con ventanas 3/7/14 y variación sin división por cero', 
   assert.equal(variationPercent(80, 100), -20);
   assert.equal(variationPercent(100, 0), null);
   assert.equal(variationPercent(null, 100), null);
+});
+
+// 11. SPEC-0008: mesa / referencia según tipo de pedido e impresión
+test('SPEC-0008: mesa obligatoria en En mesa/Mixto, oculta en Domicilio, prefijo en Para llevar', () => {
+  assert.deepEqual(normalizeTableReference({ orderType: 'DINE_IN', table: '' }), {
+    value: '', error: 'El número de mesa es obligatorio',
+  });
+  assert.deepEqual(normalizeTableReference({ orderType: 'MIXED', table: '  ' }), {
+    value: '', error: 'El número de mesa es obligatorio',
+  });
+  assert.equal(normalizeTableReference({ orderType: 'DINE_IN', table: ' 4 ' }).value, '4');
+  assert.equal(normalizeTableReference({ orderType: 'MIXED', table: '4' }).value, '4');
+  assert.equal(normalizeTableReference({ orderType: 'DINE_IN', table: '4', usesTables: false }).value, '');
+  assert.equal(normalizeTableReference({ orderType: 'DELIVERY', table: '4' }).value, '');
+  assert.equal(normalizeTableReference({ orderType: 'TAKEAWAY', table: '' }).value, 'Para llevar');
+  assert.equal(
+    normalizeTableReference({ orderType: 'TAKEAWAY', table: 'señor chaqueta roja' }).value,
+    'Para llevar señor chaqueta roja'
+  );
+  assert.equal(
+    normalizeTableReference({ orderType: 'TAKEAWAY', table: 'para llevar señor chaqueta roja' }).value,
+    'Para llevar señor chaqueta roja'
+  );
+  assert.equal(
+    tableInputValue({ orderType: 'TAKEAWAY', table: 'Para llevar señor chaqueta roja' }),
+    'señor chaqueta roja'
+  );
+  assert.ok(normalizeTableReference({ orderType: 'DINE_IN', table: 'x'.repeat(121) }).error);
+
+  const sale = { id: 7, table: 'Para llevar señor chaqueta roja', orderType: 'TAKEAWAY' };
+  const comanda = formatComanda({ sale, products: [], branch: {}, tenant: {} });
+  const ticket = formatTicket({ sale, products: [], branch: {}, tenant: {} });
+  assert.match(comanda, /Para llevar señor chaqueta roja/);
+  assert.match(ticket, /Para llevar señor chaqueta roja/);
+  assert.doesNotMatch(ticket, /Mesa: Para llevar/);
+  assert.equal(formatTableLine('4'), 'Mesa: 4');
+  assert.equal(formatTableLine(''), '');
+});
+
+// 12. SPEC-0008: agrupación de variantes por categoría
+test('SPEC-0008: resumen agrupado por categorías y separado por adiciones/observación', () => {
+  const burgerLine = (id, quantity, additions = [], observation = null) => ({
+    id,
+    productId: 11,
+    quantity,
+    unitPrice: 18500,
+    observation,
+    additions,
+    product: { id: 11, name: 'Hamburguesa Clásica', category: 'Hamburguesas' },
+  });
+  const products = [
+    burgerLine(1, 1),
+    burgerLine(2, 1),
+    burgerLine(3, 1),
+    burgerLine(4, 1, [{ name: 'Queso extra', price: 750 }], 'sin cebolla'),
+    burgerLine(5, 2, [{ name: 'Queso extra', price: 750 }], 'sin cebolla'),
+    {
+      id: 6, productId: 12, quantity: 1, unitPrice: 6500, observation: null, additions: [],
+      product: { id: 12, name: 'Cerveza Nacional', category: 'Cervezas' },
+    },
+  ];
+  const categories = groupSaleProductsByCategory(products);
+  assert.deepEqual(categories.map((c) => c.category), ['Cervezas', 'Hamburguesas']);
+  const burgerLines = categories[1].lines;
+  assert.equal(burgerLines.length, 2, 'Solo dos variantes: simple y con adición/observación');
+  assert.equal(burgerLines[0].quantity, 3);
+  assert.equal(burgerLines[0].lineTotal, 55500);
+  assert.equal(burgerLines[1].quantity, 3);
+  assert.equal(burgerLines[1].lineTotal, 57750);
+  assert.equal(burgerLines[1].additions[0].name, 'Queso extra');
+  assert.equal(burgerLines[1].observation, 'sin cebolla');
+  assert.equal(groupSaleProducts(products).length, 3);
+});
+
+// 13. SPEC-0008: formato visual de miles y autocompletado de transferencia
+test('SPEC-0008: puntos de miles visuales, entero puro y autocompletado que respeta datáfono', () => {
+  assert.equal(formatThousands('50000'), '50.000');
+  assert.equal(formatThousands('50.000'), '50.000');
+  assert.equal(formatThousands(''), '');
+  assert.equal(parseThousands('50.000'), 50000);
+  assert.equal(parseThousands('1.250.500'), 1250500);
+
+  assert.equal(autofillTransfer({ total: 100000, cash: 30000, card: 20000 }), 50000);
+  assert.equal(autofillTransfer({ total: 100000, cash: 90000, card: 20000 }), 0);
+  assert.equal(autofillTransfer({ total: 100000, cash: '', card: '' }), 100000);
 });

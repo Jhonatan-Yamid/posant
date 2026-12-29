@@ -1,9 +1,11 @@
+import { formatTableLine } from '@/core/sales/table-reference';
+
 export function formatComanda({ sale, products, branch, tenant }) {
   const lines = [
     tenant?.name ?? 'POSANT',
     branch?.name ?? '',
     `Venta #${sale.id}`,
-    sale.table ? `Mesa: ${sale.table}` : '',
+    formatTableLine(sale.table),
     `Pedido: ${sale.orderType}`,
     '--- COMANDA ---',
   ];
@@ -23,6 +25,7 @@ export function formatTicket({ sale, products, branch, tenant }) {
     branch?.address ?? '',
     branch?.phone ?? '',
     `Venta #${sale.id}`,
+    formatTableLine(sale.table),
     '--- TICKET ---',
   ];
   for (const item of products) {
