@@ -1,0 +1,9 @@
+{
+  "schedules": {
+    "close-cash-05": {
+      "schedule": "0 5 * * *",
+      "timezone": "America/Bogota",
+      "path": "/api/cron/close-cash-sessions"
+    }
+  }
+}
