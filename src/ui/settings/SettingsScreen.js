@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { Settings, Save, Cloud, CheckCircle2 } from 'lucide-react';
+import { Settings, Save, Cloud, Mail, CheckCircle2 } from 'lucide-react';
 import { useApp } from '@/ui/layout/AppProvider';
 
 const CAPABILITY_FLAGS = [
@@ -46,6 +46,12 @@ export default function SettingsScreen() {
       cloudinaryApiKey: d.tenant?.cloudinaryApiKey ?? '',
       cloudinaryApiSecret: '',
       cloudinaryFolder: d.tenant?.cloudinaryFolder ?? '',
+      imapUser: d.tenant?.imapUser ?? '',
+      imapPassword: '',
+      imapHost: d.tenant?.imapHost ?? '',
+      imapPort: d.tenant?.imapPort ?? '',
+      imapMailbox: d.tenant?.imapMailbox ?? '',
+      imapSender: d.tenant?.imapSender ?? '',
     });
     const b = (d.branches ?? []).find((x) => x.id === (branchId ?? d.branches?.[0]?.id));
     setBranchForm({
@@ -68,6 +74,7 @@ export default function SettingsScreen() {
       body: JSON.stringify({
         ...form,
         taxPercentage: Number(form.taxPercentage || 0),
+        imapPort: form.imapPort === '' || form.imapPort == null ? null : Number(form.imapPort),
         branchId,
         ...branchForm,
         ...extra,
@@ -119,6 +126,39 @@ export default function SettingsScreen() {
     setError('');
     try {
       await persist({ clearCloudinary: true });
+      window.location.reload();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const testImap = async () => {
+    setTesting(true);
+    setNotice('');
+    setError('');
+    try {
+      await persist();
+      const res = await fetch('/api/settings/test-imap', { method: 'POST' });
+      const d = await res.json();
+      if (!res.ok) throw new Error(d.error?.message ?? 'No se pudo conectar al correo IMAP');
+      if (!d.ok) throw new Error('No se pudo conectar al correo IMAP; revise las credenciales');
+      setNotice('Conexión con el correo IMAP verificada');
+      await load();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  const clearImap = async () => {
+    setSaving(true);
+    setNotice('');
+    setError('');
+    try {
+      await persist({ clearImap: true });
       window.location.reload();
     } catch (err) {
       setError(err.message);
@@ -237,6 +277,72 @@ export default function SettingsScreen() {
               <button
                 type="button"
                 onClick={clearCloudinary}
+                disabled={saving || testing}
+                className="touch px-4 rounded-2xl text-danger text-xs font-bold disabled:opacity-50"
+              >
+                Quitar credenciales
+              </button>
+            )}
+          </div>
+        )}
+      </section>
+
+      <section className="card p-5 space-y-3">
+        <h2 className="font-extrabold text-sm flex items-center gap-2"><Mail size={16} /> Correo de transferencias (IMAP)</h2>
+        <p className="text-xs text-muted">
+          Correo propio de esta empresa para «Verificar transferencias» en Ventas del día. Use una contraseña de aplicación;
+          las credenciales se guardan cifradas y la contraseña nunca se vuelve a mostrar (déjela vacía para conservarla).
+        </p>
+        <div className="flex items-center gap-2 text-xs font-semibold">
+          {tenant?.imapConfigured ? (
+            <span className="inline-flex items-center gap-1 text-ok"><CheckCircle2 size={15} /> Configurado</span>
+          ) : (
+            <span className="text-muted">Sin configurar</span>
+          )}
+        </div>
+        <div className="grid sm:grid-cols-2 gap-3">
+          {[
+            ['imapUser', 'Correo (usuario IMAP)', 'email'],
+            ['imapPassword', 'Contraseña de aplicación (nueva / conservar si vacía)', 'password'],
+            ['imapHost', 'Servidor IMAP (opcional)', 'text'],
+            ['imapPort', 'Puerto (opcional)', 'number'],
+            ['imapMailbox', 'Buzón (opcional)', 'text'],
+            ['imapSender', 'Remitente preferido (opcional)', 'text'],
+          ].map(([key, label, type]) => (
+            <div key={key}>
+              <label className="block text-xs font-semibold text-muted mb-1">{label}</label>
+              <input
+                type={type}
+                autoComplete="off"
+                disabled={!editable}
+                value={form[key] ?? ''}
+                onChange={(e) => setForm((f) => ({ ...f, [key]: e.target.value }))}
+                placeholder={
+                  key === 'imapHost' ? 'imap.gmail.com'
+                    : key === 'imapPort' ? '993'
+                      : key === 'imapMailbox' ? 'INBOX'
+                        : key === 'imapSender' ? 'alertasynotificaciones@ayn.notificacionesbancolombia.com'
+                          : undefined
+                }
+                className="w-full rounded-2xl bg-surface2 border border-line px-4 py-3 text-sm disabled:opacity-70"
+              />
+            </div>
+          ))}
+        </div>
+        {editable && (
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={testImap}
+              disabled={testing || saving}
+              className="touch px-4 rounded-2xl bg-surface border border-line font-bold text-xs disabled:opacity-50"
+            >
+              {testing ? 'Probando...' : 'Probar conexión'}
+            </button>
+            {tenant?.imapConfigured && (
+              <button
+                type="button"
+                onClick={clearImap}
                 disabled={saving || testing}
                 className="touch px-4 rounded-2xl text-danger text-xs font-bold disabled:opacity-50"
               >

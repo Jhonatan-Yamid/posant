@@ -17,3 +17,4 @@
 | 2026-12-30 | [SPEC-0011](specs/SPEC-0011-inventario-ligero-y-edad-relativa.md) | Reducción del peso visual de existencias: sin tarjeta por ítem, edad relativa a la izquierda, nombre a la derecha, unidad y campo en renglones siguientes | IMPLEMENTED | §5, §6 |
 | 2026-12-30 | [SPEC-0012](specs/SPEC-0012-kardex-agrupado-y-filtros.md) | Kardex con actualizaciones masivas colapsadas en un renglón con título agrupador y filtros superiores por fecha, tipo y producto/ingrediente | IMPLEMENTED | §5, §6 |
 | 2026-12-30 | [SPEC-0013](specs/SPEC-0013-notificaciones-push-y-alertas-programadas.md) | Módulo real de notificaciones push (Web Push, CRUD de alertas, envío inmediato, programación y repetición semanal por cron) | IMPLEMENTED | §5, §6 |
+| 2026-12-30 | [SPEC-0014](specs/SPEC-0014-verificacion-de-transferencias-por-imap.md) | «Verificar transferencias» desde el correo por IMAP por tenant, cifrado en Configuración y modal en Ventas del día | IMPLEMENTED | §5, §6 |

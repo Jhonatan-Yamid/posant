@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { ChevronRight } from 'lucide-react';
+import { ChevronRight, MailCheck, RefreshCw, X } from 'lucide-react';
 import { can } from '@/config/permissions';
 import { useApp } from '@/ui/layout/AppProvider';
 import SaleCheckoutModal from '@/ui/sales/SaleCheckoutModal';
@@ -27,6 +27,10 @@ export default function SalesScreen() {
   const [totals, setTotals] = useState(null);
   const [selectedSale, setSelectedSale] = useState(null);
   const [notice, setNotice] = useState('');
+  const [transfersOpen, setTransfersOpen] = useState(false);
+  const [transfers, setTransfers] = useState(null);
+  const [transfersLoading, setTransfersLoading] = useState(false);
+  const [transfersError, setTransfersError] = useState('');
 
   const load = useCallback(async () => {
     const r = await fetch(`/api/sales?date=${date}&limit=200`);
@@ -46,6 +50,23 @@ export default function SalesScreen() {
     return () => { active = false; };
   }, [load]);
 
+  const checkTransfers = async () => {
+    setTransfersOpen(true);
+    setTransfersLoading(true);
+    setTransfersError('');
+    try {
+      const res = await fetch('/api/transfers/recent');
+      const d = await res.json();
+      if (!res.ok) throw new Error(d.error?.message ?? 'No se pudieron leer las transferencias');
+      setTransfers(d.transfers ?? []);
+    } catch (err) {
+      setTransfersError(err.message);
+      setTransfers(null);
+    } finally {
+      setTransfersLoading(false);
+    }
+  };
+
   const counts = {
     OPEN: items.filter((s) => s.status === 'OPEN').length,
     PAID: items.filter((s) => s.status === 'PAID').length,
@@ -57,14 +78,25 @@ export default function SalesScreen() {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h1 className="text-2xl font-extrabold tracking-tight">Ventas del día</h1>
-        <div className="flex flex-col items-end gap-1">
-          <input
-            type="date"
-            value={date}
-            onChange={(e) => setDate(e.target.value)}
-            className="pill touch px-4 text-sm"
-          />
-          <span className="text-[10px] text-muted">Día operativo 05:00–05:00</span>
+        <div className="flex flex-wrap items-center gap-2">
+          {can(role, 'sales:read') && (
+            <button
+              type="button"
+              onClick={checkTransfers}
+              className="touch px-4 rounded-2xl bg-surface border border-line text-xs font-extrabold flex items-center gap-1.5"
+            >
+              <MailCheck size={16} /> Verificar transferencias
+            </button>
+          )}
+          <div className="flex flex-col items-end gap-1">
+            <input
+              type="date"
+              value={date}
+              onChange={(e) => setDate(e.target.value)}
+              className="pill touch px-4 text-sm"
+            />
+            <span className="text-[10px] text-muted">Día operativo 05:00–05:00</span>
+          </div>
         </div>
       </div>
 
@@ -152,6 +184,66 @@ export default function SalesScreen() {
             load();
           }}
         />
+      )}
+
+      {transfersOpen && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-end md:items-center justify-center p-0 md:p-4">
+          <div className="bg-surface border border-line w-full md:max-w-lg max-h-[92dvh] rounded-t-3xl md:rounded-3xl flex flex-col overflow-hidden">
+            <div className="flex items-center justify-between px-5 py-4 border-b border-line">
+              <div>
+                <h2 className="font-extrabold text-sm flex items-center gap-2"><MailCheck size={16} /> Últimas transferencias</h2>
+                <p className="text-[11px] text-muted">Leídas del correo de la empresa (máximo 5)</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTransfersOpen(false)}
+                className="touch rounded-xl"
+                aria-label="Cerrar"
+              ><X size={20} /></button>
+            </div>
+            <div className="p-5 overflow-y-auto space-y-3 flex-1">
+              {transfersLoading && <p className="text-sm text-muted text-center py-6">Consultando el correo...</p>}
+              {!transfersLoading && transfersError && (
+                <div className="space-y-3 rounded-2xl bg-danger/10 text-danger px-4 py-3 text-xs">
+                  <p>{transfersError}</p>
+                  {/configur/i.test(transfersError) && (
+                    <a href="/settings" className="underline font-bold inline-block">Ir a Configuración</a>
+                  )}
+                </div>
+              )}
+              {!transfersLoading && !transfersError && transfers?.length === 0 && (
+                <p className="text-sm text-muted text-center py-6">No se encontraron transferencias recientes.</p>
+              )}
+              {!transfersLoading && !transfersError && (transfers?.length ?? 0) > 0 && (
+                <div className="divide-y divide-line rounded-2xl border border-line overflow-hidden">
+                  {transfers.map((t) => (
+                    <div key={`${t.uid ?? ''}-${t.transferredAt}-${t.amount}`} className="p-4 space-y-1">
+                      <div className="flex items-start justify-between gap-3">
+                        <span className="font-extrabold text-sm min-w-0 break-words">{t.senderName}</span>
+                        <span className="font-extrabold text-sm shrink-0">{money(t.amount)}</span>
+                      </div>
+                      <div className="text-[11px] text-muted flex flex-wrap items-center gap-2">
+                        <span>{new Date(t.transferredAt).toLocaleString('es-CO')}</span>
+                        {t.source && <span className="pill px-2 py-0.5 text-[10px] font-bold">{t.source}</span>}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+            {!transfersLoading && (
+              <div className="px-5 py-3 border-t border-line flex justify-end">
+                <button
+                  type="button"
+                  onClick={checkTransfers}
+                  className="touch px-4 rounded-2xl bg-surface2 border border-line text-xs font-bold flex items-center gap-1.5"
+                >
+                  <RefreshCw size={14} /> Actualizar
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
       )}
     </div>
   );

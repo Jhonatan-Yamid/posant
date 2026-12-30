@@ -1,0 +1,8 @@
+-- AlterTable
+ALTER TABLE `Tenant`
+  ADD COLUMN `imapUser` VARCHAR(191) NULL,
+  ADD COLUMN `imapPassword` LONGTEXT NULL,
+  ADD COLUMN `imapHost` VARCHAR(191) NULL,
+  ADD COLUMN `imapPort` INTEGER NULL,
+  ADD COLUMN `imapMailbox` VARCHAR(191) NULL,
+  ADD COLUMN `imapSender` VARCHAR(191) NULL;

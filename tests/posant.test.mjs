@@ -33,6 +33,10 @@ import {
 } from '@/lib/business-day';
 import { advanceWeeklyUntilFuture } from '@/application/notifications/alert-schedule';
 import { urlBase64ToUint8Array } from '@/lib/vapid-key';
+import {
+  htmlToPlainText, parseTransferAmount, parseTransferTimestamp, detectTransferSource,
+  parseTransferEmail, extractRecentTransfers,
+} from '@/core/transfers/transfer-parser';
 
 const ctx = {
   tenantId: 1,
@@ -669,4 +673,75 @@ test('SPEC-0013: repetición semanal conserva hora local y parsea datetime-local
   assert.equal(formatDateTimeLocalInAppZone(lagging), '2027-01-27T15:30');
   assert.equal(urlBase64ToUint8Array('AQID').length, 3);
   assert.deepEqual([...urlBase64ToUint8Array('AQID')], [1, 2, 3]);
+});
+
+// 22. SPEC-0014: lectura y parseo de transferencias bancarias desde correo HTML/texto
+test('SPEC-0014: parsea transferencias de Bancolombia (HTML, es-CO, hora APP_TIMEZONE) y limita a 5', () => {
+  const html = `<html><body><table>
+    <tr><td>Recibimos una transferencia de</td><td>MARÍA CAMILA RESTREPO</td></tr>
+    <tr><td>Valor</td><td>$ 1.234.567</td></tr>
+    <tr><td>Fecha y hora</td><td>30/12/2026 a las 3:20 p. m.</td></tr>
+  </table></body></html>`;
+  assert.match(htmlToPlainText(html), /MARÍA CAMILA RESTREPO/);
+  assert.equal(parseTransferAmount('Valor: $ 1.234.567,00'), 1234567);
+  assert.equal(parseTransferAmount('Valor: $123,456.00'), 123456);
+  assert.equal(parseTransferAmount('Sin monto'), null);
+  assert.equal(
+    parseTransferTimestamp('Fecha y hora: 30/12/2026 a las 3:20 p. m.'),
+    '2026-12-30T20:20:00.000Z'
+  );
+  assert.equal(detectTransferSource('alertasynotificaciones@an.notificacionesbancolombia.com'), 'Bancolombia');
+  assert.equal(detectTransferSource('Aviso Nequi'), 'Nequi');
+  assert.equal(detectTransferSource('Cuenta Super'), 'Super');
+  assert.equal(detectTransferSource('Banco desconocido'), null);
+
+  const parsed = parseTransferEmail({
+    uid: 101,
+    subject: 'Transferencia recibida',
+    from: 'Bancolombia <alertasynotificaciones@an.notificacionesbancolombia.com>',
+    date: 'Wed, 30 Dec 2026 20:21:00 +0000',
+    html,
+  });
+  assert.deepEqual(parsed, {
+    uid: '101',
+    senderName: 'MARÍA CAMILA RESTREPO',
+    amount: 1234567,
+    transferredAt: '2026-12-30T20:20:00.000Z',
+    source: 'Bancolombia',
+    subject: 'Transferencia recibida',
+  });
+  assert.equal(parseTransferEmail({ uid: 1, subject: 'Promoción', text: 'Abril $ 100.000' }), null);
+
+  const make = (i) => ({
+    uid: i,
+    subject: 'Recibo de transferencia',
+    from: 'Sin banco <notificaciones@ejemplo.com>',
+    text: `Transferencia de PERSONA ${i} por $ ${1000 + i}\nFecha: 30/12/2026 a las ${String(8 + i).padStart(2, '0')}:00 a. m.`,
+  });
+  const items = extractRecentTransfers([make(1), make(2), make(1), ...Array.from({ length: 7 }, (_, k) => make(k + 3))], { limit: 5 });
+  assert.equal(items.length, 5);
+  assert.equal(items[0].senderName, 'PERSONA 9');
+  assert.equal(items[0].source, null);
+  assert.equal(new Set(items.map((x) => x.uid)).size, 5);
+
+  // Formato real de Bancolombia (QR / llaves), con entidades HTML y hora 24h
+  const realHtml = '<html><body><p>&iexcl;Listo!<br>Todo sali&oacute; bien con tus movimientos</p>'
+    + '<p>Bancolombia: Hierba Mala Gastroba, recibiste un pago de JOS&Eacute; ANDR&Eacute;S P&Eacute;REZ por $22,000.00 '
+    + 'en tu cuenta *8997 conectado a la llave 0072975642 el 30/12/2026 a las 00:13. Con codigo QR es facil y de una.</p>'
+    + '</body></html>';
+  const real = parseTransferEmail({
+    uid: 47766,
+    subject: 'Alertas y Notificaciones',
+    from: 'alertasynotificaciones@ayn.notificacionesbancolombia.com',
+    date: 'Wed, 30 Dec 2026 05:13:50 +0000',
+    html: realHtml,
+  });
+  assert.deepEqual(real, {
+    uid: '47766',
+    senderName: 'JOSÉ ANDRÉS PÉREZ',
+    amount: 22000,
+    transferredAt: '2026-12-30T05:13:00.000Z',
+    source: 'Bancolombia',
+    subject: 'Alertas y Notificaciones',
+  });
 });
