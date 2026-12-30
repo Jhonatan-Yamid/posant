@@ -1,8 +1,9 @@
 'use client';
 
-import { useState } from 'react';
-import { ChevronLeft, ChevronRight, Pencil, Trash2, Search, Plus, Clipboard } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { ChevronDown, ChevronLeft, ChevronRight, Pencil, Trash2, Search, Plus, Clipboard } from 'lucide-react';
 import { extractAccountDigits } from '@/core/providers/account-number';
+import { groupItemsByCategory } from '@/core/catalog/group-by-category';
 
 const formatValue = (column, row) => {
   const raw = row[column.key];
@@ -36,12 +37,144 @@ export default function GenericDataTable({
   onRowClick,
 }) {
   const [copyNotice, setCopyNotice] = useState('');
+  const [openGroups, setOpenGroups] = useState(() => new Set());
   const pageCount = Math.max(1, Math.ceil(total / limit));
   const columns = entity.columns ?? [];
   const primary = columns.find((c) => c.primary) ?? columns[0];
   const secondary = columns.find((c) => !c.primary && !c.badge) ?? columns[1];
   const badges = columns.filter((c) => c.badge);
   const copyAction = entity.copyAction ?? null;
+  const groupBy = entity.groupBy ?? null;
+  const isSearching = String(q ?? '').trim().length > 0;
+
+  const groupedSections = useMemo(
+    () => (groupBy ? groupItemsByCategory(items, groupBy) : []),
+    [groupBy, items]
+  );
+
+  const toggleGroup = (name) => {
+    setOpenGroups((prev) => {
+      const next = new Set(prev);
+      if (next.has(name)) next.delete(name);
+      else next.add(name);
+      return next;
+    });
+  };
+
+  const expandAll = () => setOpenGroups(new Set(groupedSections.map((g) => g.name)));
+  const collapseAll = () => setOpenGroups(new Set());
+
+  const renderMobileCards = (rows) => (
+    <div className="grid gap-3 md:hidden">
+      {rows.map((row) => (
+        <div
+          key={row.id}
+          onClick={() => onRowClick?.(row)}
+          className={`card p-4 flex items-center gap-3 min-w-0 ${onRowClick ? 'cursor-pointer' : ''}`}
+        >
+          <div className="min-w-0 flex-1">
+            <div className="font-bold text-sm truncate">{formatValue(primary, row)}</div>
+            <div className="text-xs text-muted truncate mt-0.5">
+              {secondary ? formatValue(secondary, row) : ''}
+              {badges.length > 0 && (
+                <span className="ml-2 inline-flex gap-1">
+                  {badges.map((b) => (
+                    <span key={b.key} className="px-2 py-0.5 rounded-lg bg-surface2 text-ink text-[11px]">
+                      {formatValue(b, row)}
+                    </span>
+                  ))}
+                </span>
+              )}
+            </div>
+            <div className="flex flex-wrap gap-x-3 gap-y-1 mt-2 text-xs text-muted">
+              {columns.filter((c) => ![primary?.key, secondary?.key, ...badges.map((b) => b.key)].includes(c.key)).slice(0, 3).map((c) => (
+                <span key={c.key}>{c.label}: <b className="text-ink">{formatValue(c, row)}</b></span>
+              ))}
+            </div>
+          </div>
+          <div className="flex items-center gap-1">
+            {copyAction && extractAccountDigits(row[copyAction.field]) && (
+              <button
+                type="button"
+                onClick={(e) => { e.stopPropagation(); copyRowValue(row); }}
+                className="touch rounded-xl hover:bg-surface2"
+                aria-label="Copiar número de cuenta"
+                title="Copiar número de cuenta (solo dígitos)"
+              >
+                <Clipboard size={17} />
+              </button>
+            )}
+            {canEdit && onEdit && (
+              <button type="button" onClick={(e) => { e.stopPropagation(); onEdit(row); }} className="touch rounded-xl hover:bg-surface2" aria-label="Editar">
+                <Pencil size={17} />
+              </button>
+            )}
+            {canDelete && onDelete && (
+              <button type="button" onClick={(e) => { e.stopPropagation(); onDelete(row); }} className="touch rounded-xl hover:bg-surface2 text-danger" aria-label="Eliminar">
+                <Trash2 size={17} />
+              </button>
+            )}
+            <ChevronRight size={16} className="text-muted" />
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+
+  const renderDesktopTable = (rows) => (
+    <div className="hidden md:block card overflow-hidden">
+      <table className="w-full text-sm">
+        <thead className="bg-surface2 text-muted text-left text-xs uppercase tracking-wider">
+          <tr>
+            {columns.map((c) => (
+              <th key={c.key} className="px-4 py-3 font-semibold">{c.label}</th>
+            ))}
+            {(canEdit || canDelete) && <th className="px-4 py-3 text-right">Acciones</th>}
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-line">
+          {rows.map((row) => (
+            <tr key={row.id} onClick={() => onRowClick?.(row)} className={`hover:bg-surface2/60 ${onRowClick ? 'cursor-pointer' : ''}`}>
+              {columns.map((c) => (
+                <td key={c.key} className="px-4 py-3">
+                  {c.badge ? (
+                    <span className="px-2 py-1 rounded-lg bg-surface2 text-xs font-medium">{formatValue(c, row)}</span>
+                  ) : (
+                    <span className={c.primary ? 'font-semibold' : ''}>{formatValue(c, row)}</span>
+                  )}
+                </td>
+              ))}
+              {(canEdit || canDelete) && (
+                <td className="px-4 py-3 text-right whitespace-nowrap">
+                  {copyAction && extractAccountDigits(row[copyAction.field]) && (
+                    <button
+                      type="button"
+                      onClick={(e) => { e.stopPropagation(); copyRowValue(row); }}
+                      className="touch rounded-xl px-2 hover:bg-surface2"
+                      aria-label="Copiar número de cuenta"
+                      title="Copiar número de cuenta (solo dígitos)"
+                    >
+                      <Clipboard size={16} />
+                    </button>
+                  )}
+                  {canEdit && onEdit && (
+                    <button type="button" onClick={(e) => { e.stopPropagation(); onEdit(row); }} className="touch rounded-xl px-2 hover:bg-surface2" aria-label="Editar">
+                      <Pencil size={16} />
+                    </button>
+                  )}
+                  {canDelete && onDelete && (
+                    <button type="button" onClick={(e) => { e.stopPropagation(); onDelete(row); }} className="touch rounded-xl px-2 text-danger hover:bg-surface2" aria-label="Eliminar">
+                      <Trash2 size={16} />
+                    </button>
+                  )}
+                </td>
+              )}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
 
   const copyRowValue = async (row) => {
     const raw = row[copyAction.field];
@@ -126,117 +259,53 @@ export default function GenericDataTable({
 
       {items.length === 0 ? (
         <div className="card p-8 text-center text-sm text-muted">No hay {entity.title.toLowerCase()} para mostrar.</div>
+      ) : groupBy ? (
+        <div className="space-y-3">
+          {groupedSections.length > 1 && (
+            <div className="flex items-center justify-between gap-2 px-1 text-xs text-muted">
+              <span>{groupedSections.length} categorías</span>
+              <div className="flex items-center gap-3">
+                <button type="button" onClick={expandAll} className="font-semibold hover:text-ink underline-offset-2 hover:underline">
+                  Expandir todo
+                </button>
+                <button type="button" onClick={collapseAll} className="font-semibold hover:text-ink underline-offset-2 hover:underline">
+                  Contraer todo
+                </button>
+              </div>
+            </div>
+          )}
+          {groupedSections.map((group) => {
+            const isOpen = isSearching || openGroups.has(group.name);
+            return (
+              <div key={group.name} className="card overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => toggleGroup(group.name)}
+                  aria-expanded={isOpen}
+                  className="touch w-full flex items-center justify-between gap-3 px-4 py-3.5 text-left hover:bg-surface2/60"
+                >
+                  <span className="flex items-center gap-2 min-w-0">
+                    {isOpen ? <ChevronDown size={18} className="shrink-0 text-muted" /> : <ChevronRight size={18} className="shrink-0 text-muted" />}
+                    <span className="font-extrabold text-sm truncate">{group.name}</span>
+                  </span>
+                  <span className="px-2.5 py-0.5 rounded-full bg-surface2 text-xs font-bold text-ink shrink-0">
+                    {group.items.length}
+                  </span>
+                </button>
+                {isOpen && (
+                  <div className="border-t border-line p-3 md:p-0">
+                    {renderMobileCards(group.items)}
+                    {renderDesktopTable(group.items)}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
       ) : (
         <>
-          {/* Mobile: compact card list using the same column schema */}
-          <div className="grid gap-3 md:hidden">
-            {items.map((row) => (
-              <div
-                key={row.id}
-                onClick={() => onRowClick?.(row)}
-                className={`card p-4 flex items-center gap-3 min-w-0 ${onRowClick ? 'cursor-pointer' : ''}`}
-              >
-                <div className="min-w-0 flex-1">
-                  <div className="font-bold text-sm truncate">{formatValue(primary, row)}</div>
-                  <div className="text-xs text-muted truncate mt-0.5">
-                    {secondary ? formatValue(secondary, row) : ''}
-                    {badges.length > 0 && (
-                      <span className="ml-2 inline-flex gap-1">
-                        {badges.map((b) => (
-                          <span key={b.key} className="px-2 py-0.5 rounded-lg bg-surface2 text-ink text-[11px]">
-                            {formatValue(b, row)}
-                          </span>
-                        ))}
-                      </span>
-                    )}
-                  </div>
-                  <div className="flex flex-wrap gap-x-3 gap-y-1 mt-2 text-xs text-muted">
-                    {columns.filter((c) => ![primary?.key, secondary?.key, ...badges.map((b) => b.key)].includes(c.key)).slice(0, 3).map((c) => (
-                      <span key={c.key}>{c.label}: <b className="text-ink">{formatValue(c, row)}</b></span>
-                    ))}
-                  </div>
-                </div>
-                <div className="flex items-center gap-1">
-                  {copyAction && extractAccountDigits(row[copyAction.field]) && (
-                    <button
-                      type="button"
-                      onClick={(e) => { e.stopPropagation(); copyRowValue(row); }}
-                      className="touch rounded-xl hover:bg-surface2"
-                      aria-label="Copiar número de cuenta"
-                      title="Copiar número de cuenta (solo dígitos)"
-                    >
-                      <Clipboard size={17} />
-                    </button>
-                  )}
-                  {canEdit && onEdit && (
-                    <button type="button" onClick={(e) => { e.stopPropagation(); onEdit(row); }} className="touch rounded-xl hover:bg-surface2" aria-label="Editar">
-                      <Pencil size={17} />
-                    </button>
-                  )}
-                  {canDelete && onDelete && (
-                    <button type="button" onClick={(e) => { e.stopPropagation(); onDelete(row); }} className="touch rounded-xl hover:bg-surface2 text-danger" aria-label="Eliminar">
-                      <Trash2 size={17} />
-                    </button>
-                  )}
-                  <ChevronRight size={16} className="text-muted" />
-                </div>
-              </div>
-            ))}
-          </div>
-
-          {/* Desktop: standard table */}
-          <div className="hidden md:block card overflow-hidden">
-            <table className="w-full text-sm">
-              <thead className="bg-surface2 text-muted text-left text-xs uppercase tracking-wider">
-                <tr>
-                  {columns.map((c) => (
-                    <th key={c.key} className="px-4 py-3 font-semibold">{c.label}</th>
-                  ))}
-                  {(canEdit || canDelete) && <th className="px-4 py-3 text-right">Acciones</th>}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-line">
-                {items.map((row) => (
-                  <tr key={row.id} onClick={() => onRowClick?.(row)} className={`hover:bg-surface2/60 ${onRowClick ? 'cursor-pointer' : ''}`}>
-                    {columns.map((c) => (
-                      <td key={c.key} className="px-4 py-3">
-                        {c.badge ? (
-                          <span className="px-2 py-1 rounded-lg bg-surface2 text-xs font-medium">{formatValue(c, row)}</span>
-                        ) : (
-                          <span className={c.primary ? 'font-semibold' : ''}>{formatValue(c, row)}</span>
-                        )}
-                      </td>
-                    ))}
-                    {(canEdit || canDelete) && (
-                      <td className="px-4 py-3 text-right whitespace-nowrap">
-                        {copyAction && extractAccountDigits(row[copyAction.field]) && (
-                          <button
-                            type="button"
-                            onClick={(e) => { e.stopPropagation(); copyRowValue(row); }}
-                            className="touch rounded-xl px-2 hover:bg-surface2"
-                            aria-label="Copiar número de cuenta"
-                            title="Copiar número de cuenta (solo dígitos)"
-                          >
-                            <Clipboard size={16} />
-                          </button>
-                        )}
-                        {canEdit && onEdit && (
-                          <button type="button" onClick={(e) => { e.stopPropagation(); onEdit(row); }} className="touch rounded-xl px-2 hover:bg-surface2" aria-label="Editar">
-                            <Pencil size={16} />
-                          </button>
-                        )}
-                        {canDelete && onDelete && (
-                          <button type="button" onClick={(e) => { e.stopPropagation(); onDelete(row); }} className="touch rounded-xl px-2 text-danger hover:bg-surface2" aria-label="Eliminar">
-                            <Trash2 size={16} />
-                          </button>
-                        )}
-                      </td>
-                    )}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          {renderMobileCards(items)}
+          {renderDesktopTable(items)}
 
           <div className="flex items-center justify-between gap-3 px-1">
             <button

@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { can, PERMISSIONS } from '@/config/permissions';
 import { userSchema, branchSchema, categorySchema, productSchema, ingredientSchema, platformTenantSchema } from '@/config/schemas';
 import { UNIT_OPTIONS } from '@/config/units';
+import { groupItemsByCategory } from '@/core/catalog/group-by-category';
 import { parseStockQuantity } from '@/core/inventory/stock-input';
 import { movementGroupWhere, groupMovementRows } from '@/application/inventory/inventory-service';
 import CapabilityRegistry from '@/modules/registry/capability-registry';
@@ -744,4 +745,34 @@ test('SPEC-0014: parsea transferencias de Bancolombia (HTML, es-CO, hora APP_TIM
     source: 'Bancolombia',
     subject: 'Alertas y Notificaciones',
   });
+});
+
+// 21. SPEC-0016: agrupación por categorías en Productos e Ingredientes
+test('SPEC-0016: groupItemsByCategory agrupa, ordena en español y deja Sin categoría al final', () => {
+  assert.deepEqual(groupItemsByCategory([]), []);
+
+  const items = [
+    { id: 1, name: 'Poker', category: 'Cerveza Nacional' },
+    { id: 2, name: 'Limón', category: '' },
+    { id: 3, name: 'Aguila', category: 'Cerveza Nacional' },
+    { id: 4, name: 'Asado de tira', category: 'Asados' },
+    { id: 5, name: 'Agua', category: null },
+    { id: 6, name: 'Bistec', category: { name: 'Asados' } },
+  ];
+  const groups = groupItemsByCategory(items, { key: 'category', emptyLabel: 'Sin categoría' });
+  assert.deepEqual(
+    groups.map((g) => ({ name: g.name, items: g.items.map((i) => i.name) })),
+    [
+      { name: 'Asados', items: ['Asado de tira', 'Bistec'] },
+      { name: 'Cerveza Nacional', items: ['Aguila', 'Poker'] },
+      { name: 'Sin categoría', items: ['Agua', 'Limón'] },
+    ]
+  );
+
+  const productsCfg = getEntity('products');
+  const ingredientsCfg = getEntity('ingredients');
+  assert.deepEqual(productsCfg.groupBy, { key: 'category', emptyLabel: 'Sin categoría' });
+  assert.deepEqual(ingredientsCfg.groupBy, { key: 'category', emptyLabel: 'Sin categoría' });
+  assert.deepEqual(productsCfg.defaultOrder, { name: 'asc' });
+  assert.deepEqual(ingredientsCfg.defaultOrder, { name: 'asc' });
 });
