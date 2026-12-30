@@ -1,6 +1,20 @@
-import { conflict, notFound } from '@/core/errors';
+import { randomUUID } from 'node:crypto';
+import { badRequest, conflict, notFound } from '@/core/errors';
 
 const round = (n) => Math.round((Number(n) + Number.EPSILON) * 10000) / 10000;
+
+export const inventoryMode = (ctx) => ctx.capabilities?.inventoryMode ?? 'RECIPE_FIRST_ELSE_DIRECT';
+
+export async function assertAdjustableProduct(tx, ctx, productId) {
+  if (inventoryMode(ctx) === 'DIRECT_ONLY') return;
+  const product = await tx.product.findFirst({
+    where: { id: Number(productId), tenantId: ctx.tenantId },
+    select: { name: true, ingredients: { select: { ingredientId: true }, take: 1 } },
+  });
+  if (product && product.ingredients.length > 0) {
+    throw badRequest(`«${product.name}» se compone de ingredientes: ajuste sus ingredientes`);
+  }
+}
 
 /**
  * Applies stock deltas atomically inside an existing Prisma transaction.
@@ -15,6 +29,7 @@ export async function applyStockChanges(tx, ctx, requirements, options) {
     reference,
     saleId = null,
     movementType,
+    groupId = null,
   } = options;
 
   const warnings = [];
@@ -83,6 +98,7 @@ export async function applyStockChanges(tx, ctx, requirements, options) {
         createdById: ctx.userId ?? null,
         delta,
         stockAfter,
+        groupId,
         reference,
       },
     });
@@ -92,9 +108,10 @@ export async function applyStockChanges(tx, ctx, requirements, options) {
   return { movements, warnings };
 }
 
-export async function adjustStockAtomic(tx, ctx, { targetType, targetId, delta, type = 'ADJUSTMENT', reference }) {
+export async function adjustStockAtomic(tx, ctx, { targetType, targetId, delta, type = 'ADJUSTMENT', reference, groupId }) {
   const amount = round(delta);
   const isIngredient = targetType === 'INGREDIENT';
+  if (!isIngredient) await assertAdjustableProduct(tx, ctx, targetId);
   const delegate = isIngredient ? tx.ingredient : tx.product;
   const where = { id: targetId, tenantId: ctx.tenantId };
   const current = await delegate.findFirst({ where, select: { id: true, stock: true, name: true } });
@@ -114,6 +131,7 @@ export async function adjustStockAtomic(tx, ctx, { targetType, targetId, delta, 
       createdById: ctx.userId ?? null,
       delta: amount,
       stockAfter: nextStock,
+      groupId: groupId ?? randomUUID(),
       reference,
     },
   });

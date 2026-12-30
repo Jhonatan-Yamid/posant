@@ -13,7 +13,7 @@ export async function getProviderDetail(ctx, id) {
     prisma.provider.findFirst({
       where: { id: Number(id), tenantId: ctx.tenantId },
       include: {
-        ingredients: true,
+        ingredients: { include: { category: true } },
         products: { include: { product: true } },
         movements: { orderBy: { createdAt: 'desc' } },
       },

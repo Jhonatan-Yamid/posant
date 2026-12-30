@@ -96,12 +96,14 @@ export default function ProvidersScreen() {
               </div>
 
               <div>
-                <h3 className="text-xs font-bold text-muted uppercase mb-2">Insumos asociados</h3>
+                <h3 className="text-xs font-bold text-muted uppercase mb-2">Productos / insumos asociados</h3>
                 <div className="flex flex-wrap gap-1.5">
                   {detail.ingredients.map((i) => (
-                    <span key={i.id} className="px-2.5 py-1 rounded-xl bg-surface2 text-xs">{i.name} ({i.stock} {i.typeUnity})</span>
+                    <span key={i.id} className="px-2.5 py-1 rounded-xl bg-surface2 text-xs">
+                      {i.name} · {i.category?.name ?? 'Sin categoría'} · {i.stock} {i.typeUnity}
+                    </span>
                   ))}
-                  {detail.ingredients.length === 0 && <span className="text-xs text-muted">Sin insumos</span>}
+                  {detail.ingredients.length === 0 && <span className="text-xs text-muted">Sin productos asociados</span>}
                 </div>
               </div>
 

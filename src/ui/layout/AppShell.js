@@ -21,13 +21,14 @@ import {
   LogOut,
   ChevronRight,
   Plus,
+  Warehouse,
 } from 'lucide-react';
 import { NAV_ITEMS, MORE_ITEMS, can } from '@/config/permissions';
 import ThemeApplier from '@/ui/layout/ThemeApplier';
 
 const ICONS = {
   ShoppingBag, Boxes, LayoutGrid, Package, Leaf, Truck, Receipt,
-  Tags, BarChart3, Settings, Gamepad2, Bell, Users, Building2, Plus,
+  Tags, BarChart3, Settings, Gamepad2, Bell, Users, Building2, Plus, Warehouse,
 };
 
 export default function AppShell({ user, tenant, children }) {

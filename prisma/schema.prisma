@@ -235,58 +235,67 @@ model Ingredient {
   minStock    Float    @default(0)
   typeUnity   String   @default("und")
   origin      String   @default("Desconocido")
+  categoryId  Int?
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
   tenant   Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   provider Provider?           @relation(fields: [providerId], references: [id])
+  category Category?           @relation("IngredientInventoryCategory", fields: [categoryId], references: [id], onDelete: Restrict)
   products ProductIngredient[]
 
   @@index([tenantId])
   @@index([providerId])
+  @@index([tenantId, categoryId])
 }
 
 model Category {
-  id         Int      @id @default(autoincrement())
-  tenantId   Int
-  name       String
-  isAddition Boolean  @default(false)
-  isActive   Boolean  @default(true)
-  createdAt  DateTime @default(now())
-  updatedAt  DateTime @updatedAt
+  id          Int      @id @default(autoincrement())
+  tenantId    Int
+  name        String
+  isAddition  Boolean  @default(false)
+  isInventory Boolean  @default(false)
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
 
-  tenant   Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  products Product[]
+  tenant             Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  products           Product[]    @relation("ProductMenuCategory")
+  inventoryProducts  Product[]    @relation("ProductInventoryCategory")
+  ingredients        Ingredient[] @relation("IngredientInventoryCategory")
 
   @@unique([tenantId, name])
   @@index([tenantId])
 }
 
 model Product {
-  id          Int      @id @default(autoincrement())
-  tenantId    Int
-  name        String
-  description String?  @db.Text
-  price       Float
-  rappiPrice  Float?
-  stock       Float    @default(0)
-  minStock    Float    @default(0)
-  typeUnity   String?
-  barcode     String?
-  categoryId  Int
-  isActive    Boolean  @default(true)
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  id                 Int      @id @default(autoincrement())
+  tenantId           Int
+  name               String
+  description        String?  @db.Text
+  price              Float
+  rappiPrice         Float?
+  stock              Float    @default(0)
+  minStock           Float    @default(0)
+  typeUnity          String?
+  barcode            String?
+  categoryId         Int
+  inventoryCategoryId Int?
+  isActive           Boolean  @default(true)
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
 
-  tenant       Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  category     Category            @relation(fields: [categoryId], references: [id], onDelete: Restrict)
-  ingredients  ProductIngredient[]
-  providers    ProviderProduct[]
-  sales        SaleProduct[]
-  priceDrafts  ProductPriceDraft[]
-  priceHistory PriceHistory[]
+  tenant             Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  category           Category            @relation("ProductMenuCategory", fields: [categoryId], references: [id], onDelete: Restrict)
+  inventoryCategory  Category?           @relation("ProductInventoryCategory", fields: [inventoryCategoryId], references: [id], onDelete: Restrict)
+  ingredients        ProductIngredient[]
+  providers          ProviderProduct[]
+  sales              SaleProduct[]
+  priceDrafts        ProductPriceDraft[]
+  priceHistory       PriceHistory[]
 
   @@index([tenantId, categoryId])
+  @@index([tenantId, inventoryCategoryId])
   @@index([tenantId, barcode])
   @@index([tenantId, name])
 }
@@ -374,6 +383,7 @@ model InventoryMovement {
   createdById  Int?
   delta        Float
   stockAfter   Float
+  groupId      String?           @db.VarChar(64)
   reference    String?
   createdAt    DateTime          @default(now())
 
@@ -384,6 +394,7 @@ model InventoryMovement {
 
   @@index([tenantId, branchId, createdAt])
   @@index([tenantId, reference])
+  @@index([tenantId, groupId])
 }
 
 model CashRegisterSession {

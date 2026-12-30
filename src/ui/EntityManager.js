@@ -6,6 +6,7 @@ import GenericFormModal from '@/ui/form-modal/GenericFormModal';
 
 const DYNAMIC_OPTION_ENDPOINTS = {
   categoryId: '/api/categories',
+  inventoryCategoryId: '/api/inventory-categories',
   providerId: '/api/providers',
   defaultBranchId: '/api/branches',
 };
@@ -36,7 +37,8 @@ export default function EntityManager({ entity, permissions, optionSets = {}, ex
     Promise.resolve().then(() => { load(); });
   }, [load]);
 
-  const dynamicFields = Object.keys(DYNAMIC_OPTION_ENDPOINTS)
+  const endpoints = { ...DYNAMIC_OPTION_ENDPOINTS, ...(entity.fieldEndpoints ?? {}) };
+  const dynamicFields = Object.keys(endpoints)
     .filter((field) => optionSets[field] === 'dynamic')
     .join(',');
 
@@ -53,7 +55,8 @@ export default function EntityManager({ entity, permissions, optionSets = {}, ex
         .catch(() => {});
     }
     for (const field of dynamicFields.split(',').filter(Boolean)) {
-      fetch(`${DYNAMIC_OPTION_ENDPOINTS[field]}?limit=200`)
+      const endpoint = entity.fieldEndpoints?.[field] ?? DYNAMIC_OPTION_ENDPOINTS[field];
+      fetch(`${endpoint}?limit=200`)
         .then((r) => r.json())
         .then((d) =>
           setExtraOptions((prev) => ({
@@ -63,7 +66,7 @@ export default function EntityManager({ entity, permissions, optionSets = {}, ex
         )
         .catch(() => {});
     }
-  }, [extraPanel?.enabled, dynamicFields]);
+  }, [extraPanel?.enabled, dynamicFields, entity.fieldEndpoints]);
 
   const handleSubmit = async (payload, initial) => {
     setSaving(true);

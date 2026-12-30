@@ -1,7 +1,12 @@
+import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import prisma from '@/infrastructure/db/prisma/client';
-import { badRequest, notFound } from '@/core/errors';
-import { adjustStockAtomic } from '@/core/inventory/stock-policy';
+import { badRequest, conflict, notFound } from '@/core/errors';
+import { adjustStockAtomic, assertAdjustableProduct, inventoryMode } from '@/core/inventory/stock-policy';
+import { parseStockQuantity } from '@/core/inventory/stock-input';
+
+const TX_OPTIONS = { maxWait: 10000, timeout: 30000 };
+const round = (n) => Math.round((Number(n) + Number.EPSILON) * 10000) / 10000;
 
 export const adjustSchema = z.object({
   targetType: z.enum(['PRODUCT', 'INGREDIENT']),
@@ -11,20 +16,65 @@ export const adjustSchema = z.object({
   reason: z.string().max(200).optional(),
 });
 
+export const bulkAdjustSchema = z.object({
+  items: z.array(z.object({
+    targetType: z.enum(['PRODUCT', 'INGREDIENT']),
+    targetId: z.number().int().positive(),
+    stock: z.union([z.number(), z.string()]).transform((raw, ref) => {
+      const parsed = parseStockQuantity(raw);
+      if (!parsed.ok) {
+        ref.addIssue({ code: 'custom', message: parsed.error });
+        return z.NEVER;
+      }
+      return parsed.value;
+    }),
+  })).min(1).max(200),
+  reason: z.string().max(200).optional(),
+});
+
 export async function getInventoryOverview(ctx, { q = '', lowOnly = false } = {}) {
   const term = String(q).trim();
   const contains = term ? { name: { contains: term } } : {};
-  const [products, ingredients] = await Promise.all([
+  const composedFilter = inventoryMode(ctx) === 'DIRECT_ONLY' ? {} : { ingredients: { none: {} } };
+  const [products, ingredients, categories] = await Promise.all([
     prisma.product.findMany({
-      where: { tenantId: ctx.tenantId, isActive: true, ...contains },
-      include: { category: true, ingredients: { include: { ingredient: true } } },
+      where: { tenantId: ctx.tenantId, isActive: true, ...composedFilter, ...contains },
+      include: { inventoryCategory: true },
       orderBy: { name: 'asc' },
     }),
     prisma.ingredient.findMany({
       where: { tenantId: ctx.tenantId, ...contains },
+      include: { category: true, provider: true },
       orderBy: { name: 'asc' },
     }),
+    prisma.category.findMany({
+      where: { tenantId: ctx.tenantId, isInventory: true, isActive: true },
+      orderBy: { name: 'asc' },
+      select: { id: true, name: true },
+    }),
   ]);
+
+  const lastUpdated = new Map();
+  const productIds = products.map((p) => p.id);
+  const ingredientIds = ingredients.map((i) => i.id);
+  if (productIds.length || ingredientIds.length) {
+    const movements = await prisma.inventoryMovement.findMany({
+      where: {
+        tenantId: ctx.tenantId,
+        OR: [
+          ...(productIds.length ? [{ targetType: 'PRODUCT', productId: { in: productIds } }] : []),
+          ...(ingredientIds.length ? [{ targetType: 'INGREDIENT', ingredientId: { in: ingredientIds } }] : []),
+        ],
+      },
+      orderBy: { createdAt: 'desc' },
+      select: { targetType: true, productId: true, ingredientId: true, createdAt: true },
+    });
+    for (const m of movements) {
+      const key = `${m.targetType}:${m.productId ?? m.ingredientId}`;
+      if (!lastUpdated.has(key)) lastUpdated.set(key, m.createdAt);
+    }
+  }
+
   const rows = [
     ...products.map((p) => ({
       targetType: 'PRODUCT',
@@ -33,15 +83,10 @@ export async function getInventoryOverview(ctx, { q = '', lowOnly = false } = {}
       stock: p.stock,
       minStock: p.minStock,
       unit: p.typeUnity ?? 'und',
-      category: p.category?.name ?? 'Desconocida',
-      composed: p.ingredients.length > 0,
-      ingredients: p.ingredients.map((pi) => ({
-        id: pi.ingredientId,
-        name: pi.ingredient.name,
-        quantity: pi.quantity,
-        stock: pi.ingredient.stock,
-        unit: pi.ingredient.typeUnity,
-      })),
+      categoryId: p.inventoryCategoryId ?? null,
+      category: p.inventoryCategory?.name ?? 'Sin categoría',
+      providerName: null,
+      lastUpdatedAt: lastUpdated.get(`PRODUCT:${p.id}`) ?? p.updatedAt,
     })),
     ...ingredients.map((i) => ({
       targetType: 'INGREDIENT',
@@ -49,13 +94,22 @@ export async function getInventoryOverview(ctx, { q = '', lowOnly = false } = {}
       name: i.name,
       stock: i.stock,
       minStock: i.minStock,
-      unit: i.typeUnity,
-      category: 'Ingrediente',
-      composed: false,
-      ingredients: [],
+      unit: i.typeUnity ?? 'und',
+      categoryId: i.categoryId ?? null,
+      category: i.category?.name ?? 'Sin categoría',
+      providerName: i.provider?.name ?? null,
+      lastUpdatedAt: lastUpdated.get(`INGREDIENT:${i.id}`) ?? i.updatedAt,
     })),
   ];
-  return lowOnly ? rows.filter((r) => r.stock <= r.minStock) : rows;
+  const filtered = lowOnly ? rows.filter((r) => r.stock <= r.minStock) : rows;
+  const groups = new Map(categories.map((c) => [c.id, { id: c.id, name: c.name, items: [] }]));
+  const uncategorized = { id: null, name: 'Sin categoría', items: [] };
+  for (const row of filtered) {
+    const group = groups.get(row.categoryId) ?? uncategorized;
+    group.items.push(row);
+  }
+  const groupedCategories = [...groups.values(), uncategorized].filter((g) => g.items.length > 0);
+  return { categories: groupedCategories, items: filtered };
 }
 
 export async function adjustInventory(ctx, raw) {
@@ -66,9 +120,121 @@ export async function adjustInventory(ctx, raw) {
       targetId: input.targetId,
       delta: input.delta,
       type: input.type,
-      reference: input.reason ? `ADJUST:${input.reason}` : 'ADJUST:MANUAL',
-    })
+      reference: input.reason ? `ADJUST:${input.reason}`.slice(0, 190) : 'ADJUST:MANUAL',
+    }), TX_OPTIONS
   );
+}
+
+export async function bulkAdjustInventory(ctx, raw) {
+  const input = bulkAdjustSchema.parse(raw);
+  const groupId = randomUUID();
+  const reference = `BULK_ADJUST:${input.reason ?? 'MANUAL'}`.slice(0, 190);
+  return prisma.$transaction(async (tx) => {
+    const productIds = [...new Set(input.items.filter((i) => i.targetType === 'PRODUCT').map((i) => i.targetId))];
+    const ingredientIds = [...new Set(input.items.filter((i) => i.targetType === 'INGREDIENT').map((i) => i.targetId))];
+    const [products, ingredients] = await Promise.all([
+      productIds.length
+        ? tx.product.findMany({ where: { tenantId: ctx.tenantId, id: { in: productIds } }, select: { id: true, name: true, stock: true } })
+        : [],
+      ingredientIds.length
+        ? tx.ingredient.findMany({ where: { tenantId: ctx.tenantId, id: { in: ingredientIds } }, select: { id: true, name: true, stock: true } })
+        : [],
+    ]);
+    const productMap = new Map(products.map((p) => [p.id, p]));
+    const ingredientMap = new Map(ingredients.map((i) => [i.id, i]));
+    const movements = [];
+
+    for (const item of input.items) {
+      const isIngredient = item.targetType === 'INGREDIENT';
+      const current = isIngredient ? ingredientMap.get(item.targetId) : productMap.get(item.targetId);
+      if (!current) throw notFound('Recurso no encontrado para ajuste');
+      if (!isIngredient) await assertAdjustableProduct(tx, ctx, item.targetId);
+      const nextStock = round(item.stock);
+      const delta = round(nextStock - round(current.stock));
+      if (delta === 0) continue;
+      const delegate = isIngredient ? tx.ingredient : tx.product;
+      const updated = await delegate.updateMany({
+        where: { id: current.id, tenantId: ctx.tenantId, stock: current.stock },
+        data: { stock: nextStock },
+      });
+      if (updated.count !== 1) throw conflict(`Stock modificado simultáneamente: ${current.name}`);
+      movements.push(await tx.inventoryMovement.create({
+        data: {
+          tenantId: ctx.tenantId,
+          branchId: ctx.branchId,
+          type: 'ADJUSTMENT',
+          targetType: item.targetType,
+          ingredientId: isIngredient ? current.id : null,
+          productId: isIngredient ? null : current.id,
+          createdById: ctx.userId ?? null,
+          delta,
+          stockAfter: nextStock,
+          groupId,
+          reference,
+        },
+      }));
+    }
+    return { groupId, updatedCount: movements.length, movements };
+  }, TX_OPTIONS);
+}
+
+export function movementGroupWhere(movement) {
+  if (movement.groupId) return { groupId: movement.groupId };
+  if (movement.reference && /^(SALE|VOID_SALE):/.test(movement.reference)) return { reference: movement.reference };
+  if (movement.saleId) return { saleId: movement.saleId };
+  return { id: movement.id };
+}
+
+export async function getMovementDetail(ctx, id) {
+  const movement = await prisma.inventoryMovement.findFirst({
+    where: { id: Number(id), tenantId: ctx.tenantId, branchId: ctx.branchId },
+  });
+  if (!movement) throw notFound('Movimiento no encontrado');
+  const where = { tenantId: ctx.tenantId, branchId: ctx.branchId, ...movementGroupWhere(movement) };
+  const items = await prisma.inventoryMovement.findMany({
+    where,
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    include: { createdBy: { select: { id: true, username: true } } },
+  });
+  const productIds = [...new Set(items.filter((m) => m.targetType === 'PRODUCT' && m.productId).map((m) => m.productId))];
+  const ingredientIds = [...new Set(items.filter((m) => m.targetType === 'INGREDIENT' && m.ingredientId).map((m) => m.ingredientId))];
+  const [productRows, ingredientRows] = await Promise.all([
+    productIds.length
+      ? prisma.product.findMany({ where: { tenantId: ctx.tenantId, id: { in: productIds } }, select: { id: true, name: true, typeUnity: true } })
+      : [],
+    ingredientIds.length
+      ? prisma.ingredient.findMany({ where: { tenantId: ctx.tenantId, id: { in: ingredientIds } }, select: { id: true, name: true, typeUnity: true } })
+      : [],
+  ]);
+  const productMap = new Map(productRows.map((p) => [p.id, p]));
+  const ingredientMap = new Map(ingredientRows.map((i) => [i.id, i]));
+  return {
+    group: {
+      key: movement.groupId ?? movement.reference ?? `MOV:${movement.id}`,
+      type: movement.type,
+      reference: movement.reference,
+      createdAt: movement.createdAt,
+      userName: items[0]?.createdBy?.username ?? 'Sistema',
+    },
+    total: items.length,
+    items: items.map((m) => {
+      const target = m.targetType === 'INGREDIENT' ? ingredientMap.get(m.ingredientId) : productMap.get(m.productId);
+      return {
+        id: m.id,
+        type: m.type,
+        targetType: m.targetType,
+        targetId: m.ingredientId ?? m.productId,
+        targetName: target?.name ?? `${m.targetType} #${m.ingredientId ?? m.productId}`,
+        unit: target?.typeUnity ?? 'und',
+        delta: m.delta,
+        stockBefore: round(m.stockAfter - m.delta),
+        stockAfter: m.stockAfter,
+        reference: m.reference,
+        createdAt: m.createdAt,
+        userName: m.createdBy?.username ?? 'Sistema',
+      };
+    }),
+  };
 }
 
 export async function getMovements(ctx, { targetType, targetId, page = 1, limit = 50 } = {}) {
@@ -87,5 +253,31 @@ export async function getMovements(ctx, { targetType, targetId, page = 1, limit 
     }),
     prisma.inventoryMovement.count({ where }),
   ]);
-  return { items, total, page, limit: take };
+  const productIds = [...new Set(items.filter((m) => m.targetType === 'PRODUCT' && m.productId).map((m) => m.productId))];
+  const ingredientIds = [...new Set(items.filter((m) => m.targetType === 'INGREDIENT' && m.ingredientId).map((m) => m.ingredientId))];
+  const [productRows, ingredientRows] = await Promise.all([
+    productIds.length
+      ? prisma.product.findMany({ where: { tenantId: ctx.tenantId, id: { in: productIds } }, select: { id: true, name: true, typeUnity: true } })
+      : [],
+    ingredientIds.length
+      ? prisma.ingredient.findMany({ where: { tenantId: ctx.tenantId, id: { in: ingredientIds } }, select: { id: true, name: true, typeUnity: true } })
+      : [],
+  ]);
+  const productMap = new Map(productRows.map((p) => [p.id, p]));
+  const ingredientMap = new Map(ingredientRows.map((i) => [i.id, i]));
+  return {
+    items: items.map((m) => {
+      const target = m.targetType === 'INGREDIENT' ? ingredientMap.get(m.ingredientId) : productMap.get(m.productId);
+      return {
+        ...m,
+        targetName: target?.name ?? `${m.targetType} #${m.ingredientId ?? m.productId}`,
+        unit: target?.typeUnity ?? 'und',
+        stockBefore: round(m.stockAfter - m.delta),
+        userName: m.createdBy?.username ?? 'Sistema',
+      };
+    }),
+    total,
+    page,
+    limit: take,
+  };
 }

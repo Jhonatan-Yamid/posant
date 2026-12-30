@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { productSchema, categorySchema, ingredientSchema, userSchema, branchSchema } from '@/config/schemas';
+import { UNIT_FIELD_OPTIONS } from '@/config/units';
 
 const moneyField = (name, label, required = true) => ({
   name,
@@ -11,13 +12,14 @@ const moneyField = (name, label, required = true) => ({
 
 const commonProductFields = [
   { name: 'name', label: 'Nombre', type: 'text', required: true },
-  { name: 'categoryId', label: 'Categoría', type: 'select', required: true },
+  { name: 'categoryId', label: 'Categoría (menú)', type: 'select', required: true },
+  { name: 'inventoryCategoryId', label: 'Categoría de inventario', type: 'searchSelect' },
   { name: 'barcode', label: 'Código de barras', type: 'text' },
   moneyField('price', 'Precio normal'),
   moneyField('rappiPrice', 'Precio Rappi', false),
   moneyField('stock', 'Stock', false),
   moneyField('minStock', 'Stock mínimo', false),
-  { name: 'typeUnity', label: 'Unidad', type: 'text', default: 'und' },
+  { name: 'typeUnity', label: 'Unidad de inventario', type: 'select', default: 'und' },
   { name: 'description', label: 'Descripción', type: 'textarea' },
   { name: 'isActive', label: 'Activo', type: 'boolean', default: true },
 ];
@@ -37,15 +39,44 @@ export const ENTITIES = {
     },
     searchFields: ['name'],
     defaultOrder: { name: 'asc' },
+    fixedWhere: { isInventory: false },
     schema: categorySchema,
     columns: [
       { key: 'name', label: 'Categoría', primary: true, badge: true },
       { key: 'isAddition', label: '¿Adición?' },
+      { key: 'isInventory', label: '¿Inventario?' },
       { key: 'isActive', label: 'Activa' },
     ],
     fields: [
       { name: 'name', label: 'Nombre', type: 'text', required: true },
       { name: 'isAddition', label: 'Es categoría de adiciones', type: 'boolean', default: false },
+      { name: 'isInventory', label: 'Es categoría de inventario', type: 'boolean', default: false },
+      { name: 'isActive', label: 'Activa', type: 'boolean', default: true },
+    ],
+  },
+  inventoryCategories: {
+    resource: 'inventoryCategories',
+    model: 'Category',
+    title: 'Categorías de inventario',
+    singular: 'Categoría de inventario',
+    apiPath: '/api/inventory-categories',
+    permissions: {
+      read: 'categories:read',
+      create: 'categories:create',
+      update: 'categories:update',
+      delete: 'categories:delete',
+    },
+    searchFields: ['name'],
+    defaultOrder: { name: 'asc' },
+    fixedWhere: { isInventory: true },
+    defaultData: { isInventory: true },
+    schema: categorySchema,
+    columns: [
+      { key: 'name', label: 'Categoría', primary: true, badge: true },
+      { key: 'isActive', label: 'Activa' },
+    ],
+    fields: [
+      { name: 'name', label: 'Nombre', type: 'text', required: true },
       { name: 'isActive', label: 'Activa', type: 'boolean', default: true },
     ],
   },
@@ -73,6 +104,7 @@ export const ENTITIES = {
       { key: 'stock', label: 'Stock', type: 'number' },
       { key: 'barcode', label: 'Código' },
     ],
+    fieldOptions: { typeUnity: UNIT_FIELD_OPTIONS },
     fields: commonProductFields,
   },
   ingredients: {
@@ -87,11 +119,21 @@ export const ENTITIES = {
       update: 'ingredients:update',
       delete: 'ingredients:delete',
     },
-    searchFields: ['name', 'origin'],
-    include: { provider: true },
+    searchFields: ['name', 'origin', 'provider.name', 'category.name'],
+    include: { provider: true, category: true },
+    fieldEndpoints: { categoryId: '/api/inventory-categories' },
+    fieldOptions: { typeUnity: UNIT_FIELD_OPTIONS },
     schema: ingredientSchema,
+    serialize: (i) => ({
+      ...i,
+      origin: i.provider?.name ?? i.origin ?? 'Desconocido',
+      providerName: i.provider?.name ?? '—',
+      category: i.category?.name ?? 'Sin categoría',
+    }),
     columns: [
       { key: 'name', label: 'Nombre', primary: true },
+      { key: 'category', label: 'Categoría', badge: true },
+      { key: 'providerName', label: 'Origen (proveedor)' },
       { key: 'typeUnity', label: 'Unidad', badge: true },
       { key: 'price', label: 'Costo', type: 'currency' },
       { key: 'stock', label: 'Stock', type: 'number' },
@@ -99,12 +141,12 @@ export const ENTITIES = {
     ],
     fields: [
       { name: 'name', label: 'Nombre', type: 'text', required: true },
-      { name: 'typeUnity', label: 'Unidad', type: 'text', required: true, default: 'und' },
+      { name: 'categoryId', label: 'Categoría de inventario', type: 'searchSelect', required: true },
+      { name: 'typeUnity', label: 'Unidad de inventario', type: 'select', required: true, default: 'und' },
       moneyField('price', 'Costo'),
       moneyField('stock', 'Stock', false),
       moneyField('minStock', 'Stock mínimo', false),
-      { name: 'origin', label: 'Origen', type: 'text', default: 'Desconocido' },
-      { name: 'providerId', label: 'Proveedor ID', type: 'number' },
+      { name: 'providerId', label: 'Origen (proveedor)', type: 'searchSelect', required: true },
       { name: 'description', label: 'Descripción', type: 'textarea' },
     ],
   },

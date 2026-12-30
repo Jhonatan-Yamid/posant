@@ -2,7 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { can, PERMISSIONS } from '@/config/permissions';
-import { userSchema, branchSchema, categorySchema, productSchema, platformTenantSchema } from '@/config/schemas';
+import { userSchema, branchSchema, categorySchema, productSchema, ingredientSchema, platformTenantSchema } from '@/config/schemas';
+import { UNIT_OPTIONS } from '@/config/units';
+import { parseStockQuantity } from '@/core/inventory/stock-input';
+import { movementGroupWhere } from '@/application/inventory/inventory-service';
 import CapabilityRegistry from '@/modules/registry/capability-registry';
 import { getInventoryStrategy } from '@/modules/strategies/inventory';
 import { applyStockChanges } from '@/core/inventory/stock-policy';
@@ -87,7 +90,7 @@ test('Esquemas bloquean escalada de roles y validan datos de alta', () => {
 // 1c. Categorías normalizadas y producto con categoryId obligatorio
 test('Esquemas de categoría y producto normalizan y exigen FK de categoría', () => {
   assert.deepEqual(categorySchema.parse({ name: '  Hamburguesas  ' }), {
-    name: 'Hamburguesas', isAddition: false, isActive: true,
+    name: 'Hamburguesas', isAddition: false, isInventory: false, isActive: true,
   });
   assert.equal(categorySchema.parse({ name: 'Adiciones', isAddition: true }).isAddition, true);
   assert.throws(() => categorySchema.parse({ name: '   ' }));
@@ -567,4 +570,48 @@ test('SPEC-0009: BottomNav Ventas del día · (+) · Más, Inventario en Más y 
   assert.ok(!MORE_ITEMS.some((i) => i.href === '/sales'), 'Ventas del día ya está en la barra inferior');
   assert.deepEqual(getEntity('games').defaultOrder, { name: 'asc' });
   assert.deepEqual(getEntity('providers').copyAction, { field: 'accountNumber', digitsOnly: true });
+});
+
+// 16. SPEC-0010: categorías de inventario, origen por proveedor y unidades compartidas
+test('SPEC-0010: configuración declarativa de inventario, esquemas y unidades', () => {
+  assert.ok(MORE_ITEMS.some((i) => i.href === '/inventory-categories' && i.permission === 'categories:read'));
+  assert.deepEqual(getEntity('inventoryCategories').fixedWhere, { isInventory: true });
+  assert.deepEqual(getEntity('inventoryCategories').defaultData, { isInventory: true });
+  assert.equal(getEntity('ingredients').serialize({ name: 'Lechuga', provider: { name: 'D1' }, origin: 'Viejo' }).origin, 'D1');
+  assert.equal(getEntity('ingredients').fields.find((f) => f.name === 'providerId').type, 'searchSelect');
+  assert.equal(getEntity('ingredients').fields.find((f) => f.name === 'categoryId').type, 'searchSelect');
+  assert.equal(getEntity('products').fields.find((f) => f.name === 'inventoryCategoryId').type, 'searchSelect');
+  assert.deepEqual(getEntity('products').fieldOptions.typeUnity, UNIT_OPTIONS.map((u) => ({ value: u, label: u })));
+  assert.equal(ingredientSchema.parse({
+    name: 'Lechuga', categoryId: 2, providerId: 5, typeUnity: 'kg',
+  }).categoryId, 2);
+  assert.throws(() => ingredientSchema.parse({ name: 'Lechuga', categoryId: 2, providerId: 5, typeUnity: ' huevos ' }));
+  assert.throws(() => ingredientSchema.parse({ name: 'Lechuga', providerId: 5 }));
+  assert.equal(productSchema.parse({
+    name: 'Cerveza', price: 6000, categoryId: 1, inventoryCategoryId: 4, typeUnity: 'botella',
+  }).inventoryCategoryId, 4);
+  assert.throws(() => productSchema.parse({
+    name: 'Cerveza', price: 6000, categoryId: 1, typeUnity: 'docena',
+  }));
+});
+
+// 17. SPEC-0010: cantidades absolutas = enteros, decimales o 0 (nunca texto ni negativos)
+test('SPEC-0010: parseStockQuantity acepta enteros, decimales y 0 con . o ,', () => {
+  assert.equal(parseStockQuantity('0').value, 0);
+  assert.equal(parseStockQuantity('12').value, 12);
+  assert.equal(parseStockQuantity('2.5').value, 2.5);
+  assert.equal(parseStockQuantity(' 2,5 ').value, 2.5);
+  assert.equal(parseStockQuantity(3.25).value, 3.25);
+  assert.equal(parseStockQuantity('0,75').value, 0.75);
+  for (const invalid of ['insuficiente', '-1', '-0.5', '', 'abc', '1e3', '1.2.3', '1,2,3', NaN, -2, {}, null]) {
+    assert.equal(parseStockQuantity(invalid).ok, false, `Debe rechazar ${String(invalid)}`);
+  }
+});
+
+// 18. SPEC-0010: agrupación del log de kardex por groupId / venta
+test('SPEC-0010: movementGroupWhere agrupa por grupo, venta o movimiento', () => {
+  assert.deepEqual(movementGroupWhere({ id: 3, groupId: 'g-1', reference: 'SALE:9', saleId: 9 }), { groupId: 'g-1' });
+  assert.deepEqual(movementGroupWhere({ id: 3, groupId: null, reference: 'SALE:9', saleId: 9 }), { reference: 'SALE:9' });
+  assert.deepEqual(movementGroupWhere({ id: 3, groupId: null, reference: null, saleId: 9 }), { saleId: 9 });
+  assert.deepEqual(movementGroupWhere({ id: 3, groupId: null, reference: 'BULK_ADJUST:MANUAL', saleId: null }), { id: 3 });
 });

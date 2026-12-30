@@ -3,10 +3,69 @@
 import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { X, Plus, Trash2 } from 'lucide-react';
+import { X, Plus, Trash2, Search } from 'lucide-react';
 
-function Field({ field, register, errors, options }) {
+function SearchableSelect({ field, value, onChange, options }) {
+  const [query, setQuery] = useState('');
+  const [open, setOpen] = useState(false);
+  const list = Array.isArray(options) ? options : [];
+  const selected = list.find((o) => String(o.value) === String(value ?? ''));
+  const term = query.trim().toLowerCase();
+  const filtered = term ? list.filter((o) => String(o.label).toLowerCase().includes(term)) : list;
+
+  return (
+    <div
+      className="relative"
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false);
+      }}
+      onKeyDown={(e) => { if (e.key === 'Escape') setOpen(false); }}
+    >
+      <label className="block text-xs font-semibold text-muted mb-1.5" htmlFor={`f-${field.name}`}>
+        {field.label}{field.required ? ' *' : ''}
+      </label>
+      <div className="pill flex items-center gap-2 px-3">
+        <Search size={15} className="text-muted shrink-0" />
+        <input
+          id={`f-${field.name}`}
+          type="text"
+          autoComplete="off"
+          value={open ? query : selected?.label ?? ''}
+          placeholder={selected?.label ?? `Buscar ${field.label.toLowerCase()}...`}
+          onFocus={() => { setOpen(true); setQuery(''); }}
+          onChange={(e) => { setOpen(true); setQuery(e.target.value); }}
+          className="bg-transparent outline-none py-3 w-full text-sm"
+        />
+      </div>
+      {open && (
+        <div className="absolute z-40 left-0 right-0 mt-1 max-h-52 overflow-y-auto rounded-2xl bg-surface border border-line shadow-lg p-1">
+          <button
+            type="button"
+            onClick={() => { onChange(null); setOpen(false); setQuery(''); }}
+            className="w-full text-left px-3 py-2.5 rounded-xl text-xs text-muted hover:bg-surface2"
+          >
+            — Seleccionar —
+          </button>
+          {filtered.map((o) => (
+            <button
+              key={o.value}
+              type="button"
+              onClick={() => { onChange(o.value); setOpen(false); setQuery(''); }}
+              className={`w-full text-left px-3 py-2.5 rounded-xl text-sm ${String(o.value) === String(value) ? 'bg-accent/30 font-bold' : 'hover:bg-surface2'}`}
+            >
+              {o.label}
+            </button>
+          ))}
+          {filtered.length === 0 && <p className="px-3 py-2 text-xs text-muted">Sin coincidencias</p>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Field({ field, register, setValue, watch, errors, options }) {
   const err = errors[field.name];
+  const choices = Array.isArray(options) ? options : [];
   const common = `w-full rounded-2xl bg-surface2 border border-line px-4 py-3 text-sm outline-none`;
   const label = (
     <label className="block text-xs font-semibold text-muted mb-1.5" htmlFor={`f-${field.name}`}>
@@ -14,6 +73,19 @@ function Field({ field, register, errors, options }) {
     </label>
   );
 
+  if (field.type === 'searchSelect') {
+    return (
+      <div>
+        <SearchableSelect
+          field={field}
+          value={watch(field.name)}
+          onChange={(v) => setValue(field.name, v, { shouldValidate: true, shouldDirty: true })}
+          options={options}
+        />
+        {err && <p className="text-xs text-danger mt-1">{err.message}</p>}
+      </div>
+    );
+  }
   if (field.type === 'boolean') {
     return (
       <label className="flex items-center gap-3 touch cursor-pointer">
@@ -28,7 +100,7 @@ function Field({ field, register, errors, options }) {
         {label}
         <select id={`f-${field.name}`} {...register(field.name, { setValueAs: (v) => (v === '' ? null : /^\d+$/.test(v) ? Number(v) : v) })} className={common}>
           <option value="">— Seleccionar —</option>
-          {(options ?? []).map((o) => (
+          {choices.map((o) => (
             <option key={o.value} value={o.value}>{o.label}</option>
           ))}
         </select>
@@ -80,6 +152,7 @@ export default function GenericFormModal({
     () => initial?.ingredients?.map((pi) => ({ ingredientId: pi.ingredientId, quantity: pi.quantity })) ?? []
   );
   const schema = extraPanel?.schema ?? entity.schema;
+  const hideStock = Boolean(extraPanel?.enabled && recipe.length > 0);
 
   const defaults = {};
   for (const f of entity.fields ?? []) {
@@ -89,6 +162,8 @@ export default function GenericFormModal({
   const {
     register,
     handleSubmit,
+    setValue,
+    watch,
     formState: { errors },
   } = useForm({ resolver: zodResolver(schema), defaultValues: defaults });
 
@@ -99,6 +174,11 @@ export default function GenericFormModal({
     try {
       const payload = { ...values };
       if (extraPanel?.enabled) payload.ingredients = recipe;
+      if (hideStock) {
+        payload.stock = 0;
+        payload.minStock = 0;
+        payload.inventoryCategoryId = null;
+      }
       await onSubmit(payload, initial);
     } catch (e) {
       setError(e.message ?? 'No se pudo guardar');
@@ -119,9 +199,19 @@ export default function GenericFormModal({
 
         <form onSubmit={handleSubmit(submit)} className="flex flex-col flex-1 min-h-0">
           <div className="p-5 space-y-4 overflow-y-auto flex-1">
-            {(entity.fields ?? []).map((f) => (
-              <Field key={f.name} field={f} register={register} errors={errors} options={options[f.name]} />
-            ))}
+            {(entity.fields ?? [])
+              .filter((f) => !(hideStock && ['stock', 'minStock', 'inventoryCategoryId'].includes(f.name)))
+              .map((f) => (
+                <Field
+                  key={f.name}
+                  field={f}
+                  register={register}
+                  setValue={setValue}
+                  watch={watch}
+                  errors={errors}
+                  options={options[f.name]}
+                />
+              ))}
 
             {extraPanel?.enabled && (
               <div className="rounded-2xl bg-surface2 p-4 space-y-3">
@@ -140,6 +230,11 @@ export default function GenericFormModal({
                     <Plus size={14} /> Agregar
                   </button>
                 </div>
+                {hideStock && (
+                  <p className="text-xs text-muted">
+                    Con receta el stock se controla por los ingredientes; no se captura stock propio del producto.
+                  </p>
+                )}
                 {recipe.length === 0 && <p className="text-xs text-muted">Sin receta: se descontará stock directo del producto.</p>}
                 {recipe.map((row, idx) => (
                   <div key={idx} className="flex items-center gap-2">

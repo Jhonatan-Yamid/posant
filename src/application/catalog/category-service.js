@@ -9,6 +9,9 @@ function translateUnique(error) {
   if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
     throw conflict('Ya existe una categoría con ese nombre en la empresa');
   }
+  if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2003') {
+    throw conflict('No se puede eliminar: hay registros asociados');
+  }
   throw error;
 }
 
@@ -46,12 +49,16 @@ export async function updateCategory(ctx, id, raw) {
 export async function deleteCategory(ctx, id) {
   const existing = await prisma.category.findFirst({
     where: { id: Number(id), tenantId: ctx.tenantId },
-    select: { id: true, _count: { select: { products: true } } },
+    select: { id: true, _count: { select: { products: true, inventoryProducts: true, ingredients: true } } },
   });
   if (!existing) throw notFound('Categoría no encontrada');
-  if (existing._count.products > 0) {
-    throw conflict('No se puede eliminar una categoría con productos asociados; usa baja lógica (isActive)');
+  if (existing._count.products > 0 || existing._count.inventoryProducts > 0 || existing._count.ingredients > 0) {
+    throw conflict('No se puede eliminar una categoría con productos o ingredientes asociados; usa baja lógica (isActive)');
   }
-  await prisma.category.delete({ where: { id: existing.id, tenantId: ctx.tenantId } });
+  try {
+    await prisma.category.delete({ where: { id: existing.id, tenantId: ctx.tenantId } });
+  } catch (error) {
+    translateUnique(error);
+  }
   return true;
 }

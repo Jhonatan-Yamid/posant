@@ -7,6 +7,7 @@ import { getEntity } from '@/config/entities';
 
 function mapWriteError(error) {
   if (error?.code === 'P2002') throw conflict('Ya existe un registro con esos datos', { target: error.meta?.target });
+  if (error?.code === 'P2003') throw conflict('No se puede eliminar: hay registros asociados');
   if (error?.code === 'P2025') throw notFound('Registro no encontrado');
   throw error;
 }
@@ -22,7 +23,7 @@ function nestedCondition(path, condition) {
 }
 
 function buildWhere(ctx, config, searchParams) {
-  const where = { tenantId: ctx.tenantId };
+  const where = { tenantId: ctx.tenantId, ...(config.fixedWhere ?? {}) };
   const q = String(searchParams.get('q') || '').trim();
   if (q && config.searchFields?.length) {
     where.OR = config.searchFields.map((field) => nestedCondition(field, { contains: q }));
@@ -78,7 +79,10 @@ export function createCrudHandlers(config, overrides = {}) {
     try {
       created = overrides.create
         ? await overrides.create(ctx, body)
-        : await repo.create(ctx, { data: config.schema.parse(body), include: config.include });
+        : await repo.create(ctx, {
+          data: { ...config.schema.parse(body), ...(config.defaultData ?? {}) },
+          include: config.include,
+        });
     } catch (error) {
       mapWriteError(error);
     }
@@ -104,7 +108,11 @@ export function createCrudHandlers(config, overrides = {}) {
     try {
       updated = overrides.update
         ? await overrides.update(ctx, id, body)
-        : await repo.update(ctx, { where: { id: Number(id) }, data: config.schema.partial().parse(body), include: config.include });
+        : await repo.update(ctx, {
+          where: { id: Number(id) },
+          data: { ...config.schema.partial().parse(body), ...(config.defaultData ?? {}) },
+          include: config.include,
+        });
     } catch (error) {
       mapWriteError(error);
     }

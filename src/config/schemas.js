@@ -1,4 +1,7 @@
 import { z } from 'zod';
+import { UNIT_OPTIONS } from '@/config/units';
+
+const unitSchema = z.enum(UNIT_OPTIONS);
 
 const recipeSchema = z.array(
   z.object({
@@ -10,6 +13,7 @@ const recipeSchema = z.array(
 export const categorySchema = z.object({
   name: z.string().trim().min(1).max(80),
   isAddition: z.boolean().default(false),
+  isInventory: z.boolean().default(false),
   isActive: z.boolean().default(true),
 }).strict();
 
@@ -20,9 +24,10 @@ export const productSchema = z.object({
   rappiPrice: z.number().min(0).nullable().optional(),
   stock: z.number().min(0).default(0),
   minStock: z.number().min(0).default(0),
-  typeUnity: z.string().max(30).nullable().optional(),
+  typeUnity: unitSchema.nullable().optional(),
   barcode: z.string().max(80).nullable().optional(),
   categoryId: z.number().int().positive(),
+  inventoryCategoryId: z.number().int().positive().nullable().optional(),
   isActive: z.boolean().default(true),
   ingredients: recipeSchema.optional(),
 });
@@ -33,9 +38,9 @@ export const ingredientSchema = z.object({
   price: z.number().min(0).default(0),
   stock: z.number().min(0).default(0),
   minStock: z.number().min(0).default(0),
-  typeUnity: z.string().min(1).max(30).default('und'),
-  origin: z.string().max(80).default('Desconocido'),
-  providerId: z.number().int().positive().nullable().optional(),
+  typeUnity: unitSchema.default('und'),
+  categoryId: z.number().int().positive(),
+  providerId: z.number().int().positive(),
 });
 
 export const userSchema = z.object({

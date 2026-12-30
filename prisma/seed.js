@@ -83,11 +83,58 @@ async function ensureAdditionProducts(tenantId) {
     { name: 'Carne extra', price: 4500, stock: 30, barcode: '7701000000073' },
     { name: 'Tocino', price: 3000, stock: 30, barcode: '7701000000080' },
   ];
+  const invCategory = await prisma.category.findFirst({ where: { tenantId, name: 'Distribuidora', isInventory: true } });
   for (const data of additions) {
     const exists = await prisma.product.findFirst({ where: { tenantId, barcode: data.barcode } });
     if (!exists) {
-      await prisma.product.create({ data: { ...data, tenantId, categoryId: category.id, typeUnity: 'und' } });
+      await prisma.product.create({
+        data: { ...data, tenantId, categoryId: category.id, inventoryCategoryId: invCategory?.id ?? null, typeUnity: 'und' },
+      });
     }
+  }
+}
+
+async function ensureInventoryCategories(tenantId) {
+  const names = ['Verduras', 'D1', 'Distribuidora', 'Cervecería'];
+  const invCategories = {};
+  for (const name of names) {
+    invCategories[name] = await prisma.category.upsert({
+      where: { tenantId_name: { tenantId, name } },
+      update: { isInventory: true, isActive: true },
+      create: { tenantId, name, isInventory: true, isActive: true },
+    });
+  }
+  const ingredientAssignments = {
+    'Lechuga': 'Verduras', 'Tomate': 'Verduras', 'Limón': 'Verduras',
+    'Pan brioche': 'D1', 'Panela': 'D1',
+    'Carne de res': 'Distribuidora', 'Queso cheddar': 'Distribuidora',
+  };
+  for (const [name, category] of Object.entries(ingredientAssignments)) {
+    await prisma.ingredient.updateMany({
+      where: { tenantId, name, OR: [{ categoryId: null }, { category: { name: 'General (inventario)' } }] },
+      data: { categoryId: invCategories[category].id },
+    });
+  }
+  const productAssignments = {
+    'Cerveza Nacional': 'Cervecería', 'Papas fritas': 'D1',
+    'Queso extra': 'Distribuidora', 'Carne extra': 'Distribuidora', 'Tocino': 'Distribuidora',
+  };
+  for (const [name, category] of Object.entries(productAssignments)) {
+    await prisma.product.updateMany({
+      where: { tenantId, name, OR: [{ inventoryCategoryId: null }, { inventoryCategory: { name: 'General (inventario)' } }] },
+      data: { inventoryCategoryId: invCategories[category].id },
+    });
+  }
+  // Los compuestos no tienen stock propio (SPEC-0010): limpiar backfill previo.
+  const composed = await prisma.product.findMany({
+    where: { tenantId, ingredients: { some: {} } },
+    select: { id: true },
+  });
+  if (composed.length) {
+    await prisma.product.updateMany({
+      where: { id: { in: composed.map((p) => p.id) } },
+      data: { inventoryCategoryId: null },
+    });
   }
 }
 
@@ -114,7 +161,8 @@ async function main() {
 
   if ((await prisma.product.count({ where: { tenantId: tenant.id } })) > 0) {
     await ensureAdditionProducts(tenant.id);
-    console.log('Datos de demostración ya existen; se aseguraron las categorías y adiciones.');
+    await ensureInventoryCategories(tenant.id);
+    console.log('Datos de demostración ya existen; se aseguraron las categorías, inventario y adiciones.');
     return;
   }
 
@@ -130,37 +178,41 @@ async function main() {
     data: { tenantId: tenant.id, providerId: provider.id, type: 'INVOICE', amount: 420000, description: 'Factura 00123' },
   });
 
-  const ingredientData = [
-    { name: 'Pan brioche', typeUnity: 'und', stock: 40, minStock: 10, price: 1200, origin: 'Panadería local' },
-    { name: 'Carne de res', typeUnity: 'und', stock: 30, minStock: 8, price: 5500, origin: 'Frigorífico' },
-    { name: 'Queso cheddar', typeUnity: 'und', stock: 35, minStock: 10, price: 1400, origin: 'Lácteos' },
-    { name: 'Lechuga', typeUnity: 'und', stock: 25, minStock: 6, price: 800, origin: 'Plaza de mercado' },
-    { name: 'Tomate', typeUnity: 'und', stock: 25, minStock: 6, price: 700, origin: 'Plaza de mercado' },
-    { name: 'Limón', typeUnity: 'und', stock: 60, minStock: 15, price: 300, origin: 'Plaza de mercado' },
-    { name: 'Panela', typeUnity: 'und', stock: 50, minStock: 10, price: 500, origin: 'Distribuidora' },
-  ];
-  const ingredients = {};
-  for (const data of ingredientData) {
-    ingredients[data.name] = await prisma.ingredient.create({
-      data: { ...data, tenantId: tenant.id, providerId: provider.id },
-    });
-  }
-
   const categoryDefs = [
     ['Hamburguesas', false],
     ['Cervezas', false],
     ['Bebidas', false],
     ['Entradas', false],
     ['Adiciones', true],
+    ['Verduras', false],
+    ['D1', false],
+    ['Distribuidora', false],
+    ['Cervecería', false],
   ];
   const categories = {};
   for (const [name, isAddition] of categoryDefs) {
     const c = await prisma.category.upsert({
       where: { tenantId_name: { tenantId: tenant.id, name } },
-      update: { isAddition },
-      create: { tenantId: tenant.id, name, isAddition },
+      update: { isAddition, isInventory: ['Verduras', 'D1', 'Distribuidora', 'Cervecería'].includes(name) },
+      create: { tenantId: tenant.id, name, isAddition, isInventory: ['Verduras', 'D1', 'Distribuidora', 'Cervecería'].includes(name) },
     });
     categories[name] = c.id;
+  }
+
+  const ingredientData = [
+    { name: 'Pan brioche', typeUnity: 'und', stock: 40, minStock: 10, price: 1200, category: 'D1' },
+    { name: 'Carne de res', typeUnity: 'und', stock: 30, minStock: 8, price: 5500, category: 'Distribuidora' },
+    { name: 'Queso cheddar', typeUnity: 'und', stock: 35, minStock: 10, price: 1400, category: 'Distribuidora' },
+    { name: 'Lechuga', typeUnity: 'und', stock: 25, minStock: 6, price: 800, category: 'Verduras' },
+    { name: 'Tomate', typeUnity: 'und', stock: 25, minStock: 6, price: 700, category: 'Verduras' },
+    { name: 'Limón', typeUnity: 'und', stock: 60, minStock: 15, price: 300, category: 'Verduras' },
+    { name: 'Panela', typeUnity: 'und', stock: 50, minStock: 10, price: 500, category: 'D1' },
+  ];
+  const ingredients = {};
+  for (const { category, ...data } of ingredientData) {
+    ingredients[data.name] = await prisma.ingredient.create({
+      data: { ...data, categoryId: categories[category], origin: provider.name, tenantId: tenant.id, providerId: provider.id },
+    });
   }
 
   const products = [
@@ -174,12 +226,12 @@ async function main() {
       name: 'Hamburguesa Doble', categoryId: categories['Hamburguesas'], price: 24500, rappiPrice: 25500, barcode: '7701000000028',
       recipe: [['Pan brioche', 2], ['Carne de res', 2], ['Queso cheddar', 2], ['Lechuga', 1]],
     },
-    { name: 'Cerveza Nacional', categoryId: categories['Cervezas'], price: 6500, stock: 24, minStock: 6, barcode: '7701000000035' },
+    { name: 'Cerveza Nacional', categoryId: categories['Cervezas'], inventoryCategoryId: categories['Cervecería'], price: 6500, stock: 24, minStock: 6, barcode: '7701000000035' },
     { name: 'Limonada de panela', categoryId: categories['Bebidas'], price: 5000, barcode: '7701000000042', recipe: [['Limón', 2], ['Panela', 1]] },
-    { name: 'Papas fritas', categoryId: categories['Entradas'], price: 9000, stock: 20, minStock: 5, barcode: '7701000000059' },
-    { name: 'Queso extra', categoryId: categories['Adiciones'], price: 2000, stock: 50, barcode: '7701000000066' },
-    { name: 'Carne extra', categoryId: categories['Adiciones'], price: 4500, stock: 30, barcode: '7701000000073' },
-    { name: 'Tocino', categoryId: categories['Adiciones'], price: 3000, stock: 30, barcode: '7701000000080' },
+    { name: 'Papas fritas', categoryId: categories['Entradas'], inventoryCategoryId: categories['D1'], price: 9000, stock: 20, minStock: 5, barcode: '7701000000059' },
+    { name: 'Queso extra', categoryId: categories['Adiciones'], inventoryCategoryId: categories['Distribuidora'], price: 2000, stock: 50, barcode: '7701000000066' },
+    { name: 'Carne extra', categoryId: categories['Adiciones'], inventoryCategoryId: categories['Distribuidora'], price: 4500, stock: 30, barcode: '7701000000073' },
+    { name: 'Tocino', categoryId: categories['Adiciones'], inventoryCategoryId: categories['Distribuidora'], price: 3000, stock: 30, barcode: '7701000000080' },
   ];
   for (const { recipe = [], ...data } of products) {
     await prisma.product.create({

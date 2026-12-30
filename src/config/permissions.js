@@ -80,6 +80,7 @@ export const NAV_ITEMS = [
 export const MORE_ITEMS = [
   { href: '/inventory', label: 'Inventario', icon: 'Boxes', permission: 'inventory:read' },
   { href: '/categories', label: 'Categorías', icon: 'Tags', permission: 'categories:read' },
+  { href: '/inventory-categories', label: 'Categorías de inventario', icon: 'Warehouse', permission: 'categories:read' },
   { href: '/products', label: 'Productos', icon: 'Package', permission: 'products:read' },
   { href: '/ingredients', label: 'Ingredientes', icon: 'Leaf', permission: 'ingredients:read' },
   { href: '/providers', label: 'Proveedores', icon: 'Truck', permission: 'providers:read' },

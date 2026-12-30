@@ -88,10 +88,20 @@ await db.saleProductAddition.deleteMany();
 await db.saleProduct.deleteMany();
 await db.inventoryMovement.deleteMany();
 await db.sale.deleteMany();
-await db.ingredient.updateMany({ where: { name: 'Pan brioche' }, data: { stock: 40 } });
-await db.ingredient.updateMany({ where: { name: 'Carne de res' }, data: { stock: 30 } });
-await db.ingredient.updateMany({ where: { name: 'Queso cheddar' }, data: { stock: 35 } });
-await db.product.updateMany({ where: { name: 'Cerveza Nacional' }, data: { stock: 24 } });
+const seedIngredientStocks = {
+  'Pan brioche': 40, 'Carne de res': 30, 'Queso cheddar': 35,
+  'Lechuga': 25, 'Tomate': 25, 'Limón': 60, 'Panela': 50,
+};
+for (const [name, stock] of Object.entries(seedIngredientStocks)) {
+  await db.ingredient.updateMany({ where: { name }, data: { stock } });
+}
+const seedProductStocks = {
+  'Cerveza Nacional': 24, 'Papas fritas': 20,
+  'Queso extra': 50, 'Carne extra': 30, 'Tocino': 30,
+};
+for (const [name, stock] of Object.entries(seedProductStocks)) {
+  await db.product.updateMany({ where: { name }, data: { stock } });
+}
 
 const tenant = await db.tenant.findUniqueOrThrow({ where: { slug: 'hierba-mala' } });
 const pan = await db.ingredient.findFirstOrThrow({ where: { tenantId: tenant.id, name: 'Pan brioche' } });
@@ -567,6 +577,167 @@ await check('SPEC-0002: CRUD de categorías (normalización, 409 duplicado, FK, 
   assert.equal((await admin.api('/api/reports')).status, 200);
   assert.equal((await admin.api('/api/inventory')).status, 200);
   assert.equal((await admin.api('/api/price-drafts')).status, 200);
+});
+
+await check('SPEC-0010: /api/inventory-categories filtra isInventory, ADMIN y evita duplicados', async () => {
+  assert.equal((await worker.api('/api/inventory-categories')).status, 403);
+  assert.equal((await worker.api('/api/inventory-categories', {
+    method: 'POST', body: { name: 'Prohibida' },
+  })).status, 403);
+
+  const list = await admin.api('/api/inventory-categories?limit=200');
+  assert.equal(list.status, 200, JSON.stringify(list.body));
+  assert.ok(list.body.items.length > 0);
+  assert.ok(list.body.items.every((c) => c.isInventory === true));
+  assert.ok(['Verduras', 'D1', 'Distribuidora', 'Cervecería'].every((n) =>
+    list.body.items.some((c) => c.name === n)));
+
+  const created = await admin.api('/api/inventory-categories', { method: 'POST', body: { name: '  Prueba Inv  ' } });
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  assert.equal(created.body.item.name, 'Prueba Inv');
+  assert.equal(created.body.item.isInventory, true);
+  const catId = created.body.item.id;
+
+  const duplicate = await admin.api('/api/inventory-categories', { method: 'POST', body: { name: 'Prueba Inv' } });
+  assert.equal(duplicate.status, 409, JSON.stringify(duplicate.body));
+  const renamed = await admin.api(`/api/inventory-categories/${catId}`, {
+    method: 'PATCH', body: { name: 'Prueba Inv 2' },
+  });
+  assert.equal(renamed.status, 200, JSON.stringify(renamed.body));
+  assert.equal(renamed.body.item.isInventory, true);
+  const deleted = await admin.api(`/api/inventory-categories/${catId}`, { method: 'DELETE' });
+  assert.equal(deleted.status, 200, JSON.stringify(deleted.body));
+});
+
+let spec10IngredientId = null;
+let spec10ProductId = null;
+
+await check('SPEC-0010: ingredientes con categoría y origen ligado a proveedor', async () => {
+  const providers = await admin.api('/api/providers');
+  assert.equal(providers.status, 200, JSON.stringify(providers.body));
+  const provider = providers.body.items[0];
+  const invCats = (await admin.api('/api/inventory-categories?limit=200')).body.items;
+  const verduras = invCats.find((c) => c.name === 'Verduras');
+  const menuCat = (await admin.api('/api/categories?limit=200')).body.items.find((c) => !c.isInventory);
+
+  const created = await admin.api('/api/ingredients', {
+    method: 'POST',
+    body: { name: 'Aguacate SPEC-0010', categoryId: verduras.id, providerId: provider.id, typeUnity: 'kg', stock: 0 },
+  });
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  assert.equal(created.body.item.origin, provider.name, 'origin se deriva del proveedor, no de texto libre');
+  assert.equal(created.body.item.category, 'Verduras');
+  assert.equal(created.body.item.typeUnity, 'kg');
+  spec10IngredientId = created.body.item.id;
+
+  const detail = await admin.api(`/api/providers/${provider.id}/detail`);
+  assert.equal(detail.status, 200, JSON.stringify(detail.body));
+  assert.ok(detail.body.item.ingredients.some((i) =>
+    i.id === spec10IngredientId && i.category?.name === 'Verduras'), 'El insumo aparece en el detalle del proveedor');
+
+  const badCategory = await admin.api('/api/ingredients', {
+    method: 'POST',
+    body: { name: 'Sin categoría inv', categoryId: menuCat.id, providerId: provider.id },
+  });
+  assert.equal(badCategory.status, 400, JSON.stringify(badCategory.body));
+  const noProvider = await admin.api('/api/ingredients', {
+    method: 'POST', body: { name: 'Sin proveedor', categoryId: verduras.id },
+  });
+  assert.equal(noProvider.status, 400, JSON.stringify(noProvider.body));
+});
+
+await check('SPEC-0010: compuestos ocultos del inventario y categoría de inventario en directos', async () => {
+  const overview = await admin.api('/api/inventory');
+  assert.equal(overview.status, 200, JSON.stringify(overview.body));
+  assert.ok(Array.isArray(overview.body.categories) && overview.body.categories.length > 0);
+  assert.ok(!overview.body.items.some((i) => i.name === 'Hamburguesa Clásica'), 'Los compuestos no aparecen');
+  assert.ok(overview.body.items.some((i) => i.name === 'Cerveza Nacional' && i.category === 'Cervecería' && i.unit === 'und'));
+  assert.ok(overview.body.items.some((i) => i.name === 'Lechuga' && i.category === 'Verduras' && i.providerName));
+
+  const pan = await db.ingredient.findFirstOrThrow({ where: { tenantId: tenant.id, name: 'Pan brioche' } });
+  const menuCat = (await admin.api('/api/categories?limit=200')).body.items.find((c) => !c.isInventory);
+  const cerveceria = (await admin.api('/api/inventory-categories?limit=200')).body.items.find((c) => c.name === 'Cervecería');
+
+  const composed = await admin.api('/api/products', {
+    method: 'POST',
+    body: { name: 'Compuesto SPEC-0010', price: 1000, stock: 5, categoryId: menuCat.id,
+      ingredients: [{ ingredientId: pan.id, quantity: 1 }] },
+  });
+  assert.equal(composed.status, 400, JSON.stringify(composed.body));
+  assert.match(composed.body?.error?.message ?? '', /receta/i);
+
+  const direct = await admin.api('/api/products', {
+    method: 'POST',
+    body: { name: 'Directo SPEC-0010', price: 6000, stock: 3, categoryId: menuCat.id,
+      inventoryCategoryId: cerveceria.id, typeUnity: 'botella' },
+  });
+  assert.equal(direct.status, 201, JSON.stringify(direct.body));
+  assert.equal(direct.body.item.inventoryCategory.name, 'Cervecería');
+  spec10ProductId = direct.body.item.id;
+
+  const composedAdjust = await admin.api('/api/inventory/adjust', {
+    method: 'POST', body: { targetType: 'PRODUCT', targetId: burger.id, delta: 1 },
+  });
+  assert.equal(composedAdjust.status, 400, JSON.stringify(composedAdjust.body));
+});
+
+await check('SPEC-0010: bulk-adjust atómico con cantidades absolutas y log de kardex', async () => {
+  const beforeBeer = (await db.product.findUniqueOrThrow({ where: { id: beer.id } })).stock;
+  const bulk = await admin.api('/api/inventory/bulk-adjust', {
+    method: 'POST',
+    body: {
+      items: [
+        { targetType: 'INGREDIENT', targetId: spec10IngredientId, stock: '2,5' },
+        { targetType: 'PRODUCT', targetId: beer.id, stock: '0' },
+        { targetType: 'PRODUCT', targetId: spec10ProductId, stock: '2.5' },
+      ],
+      reason: 'Conteo SPEC-0010',
+    },
+  });
+  assert.equal(bulk.status, 200, JSON.stringify(bulk.body));
+  assert.equal(bulk.body.updatedCount, 3);
+  assert.equal((await db.ingredient.findUniqueOrThrow({ where: { id: spec10IngredientId } })).stock, 2.5);
+  assert.equal((await db.product.findUniqueOrThrow({ where: { id: beer.id } })).stock, 0);
+  assert.equal((await db.product.findUniqueOrThrow({ where: { id: spec10ProductId } })).stock, 2.5);
+
+  const movement = bulk.body.movements[0];
+  const detail = await admin.api(`/api/inventory/movements/${movement.id}/detail`);
+  assert.equal(detail.status, 200, JSON.stringify(detail.body));
+  assert.equal(detail.body.total, 3);
+  assert.equal(detail.body.group.userName, 'admin');
+  assert.ok(detail.body.items.some((i) => i.targetId === spec10IngredientId && i.targetName === 'Aguacate SPEC-0010' && i.unit === 'kg' && i.delta === 2.5 && i.stockBefore === 0));
+  assert.ok(detail.body.items.some((i) => i.targetId === beer.id && i.targetName === 'Cerveza Nacional' && i.delta === -beforeBeer && i.stockBefore === beforeBeer));
+  assert.ok(detail.body.items.every((i) => i.createdAt && i.userName));
+
+  const invalid = await admin.api('/api/inventory/bulk-adjust', {
+    method: 'POST',
+    body: { items: [
+      { targetType: 'INGREDIENT', targetId: spec10IngredientId, stock: '10' },
+      { targetType: 'PRODUCT', targetId: beer.id, stock: 'insuficiente' },
+    ] },
+  });
+  assert.equal(invalid.status, 400, JSON.stringify(invalid.body));
+  assert.equal((await db.ingredient.findUniqueOrThrow({ where: { id: spec10IngredientId } })).stock, 2.5,
+    'Rollback total: ninguna cantidad cambia si un dato es inválido');
+
+  const negative = await admin.api('/api/inventory/bulk-adjust', {
+    method: 'POST', body: { items: [{ targetType: 'INGREDIENT', targetId: spec10IngredientId, stock: '-3' }] },
+  });
+  assert.equal(negative.status, 400, JSON.stringify(negative.body));
+
+  const composedBulk = await admin.api('/api/inventory/bulk-adjust', {
+    method: 'POST', body: { items: [{ targetType: 'PRODUCT', targetId: burger.id, stock: '10' }] },
+  });
+  assert.equal(composedBulk.status, 400, JSON.stringify(composedBulk.body));
+
+  await db.product.update({ where: { id: beer.id }, data: { stock: beforeBeer } });
+  await db.inventoryMovement.deleteMany({ where: { groupId: bulk.body.groupId } });
+  await db.saleProduct.deleteMany({ where: { productId: spec10ProductId } });
+  await db.productIngredient.deleteMany({ where: { ingredientId: spec10IngredientId } });
+  await db.product.delete({ where: { id: spec10ProductId } });
+  await db.ingredient.delete({ where: { id: spec10IngredientId } });
+  spec10ProductId = null;
+  spec10IngredientId = null;
 });
 
 const superEmail = process.env.SUPERADMIN_EMAIL ?? 'superadmin@posant.demo';

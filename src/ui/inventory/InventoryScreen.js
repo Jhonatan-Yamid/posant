@@ -1,20 +1,29 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
-import { Search, Plus, Minus, History, X, AlertTriangle } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Search, History, X, AlertTriangle, ChevronDown, ChevronRight, Save } from 'lucide-react';
 import { useApp } from '@/ui/layout/AppProvider';
+import { parseStockQuantity } from '@/core/inventory/stock-input';
+
+const rowKey = (r) => `${r.targetType}:${r.id}`;
+const formatTime = (value) =>
+  value
+    ? new Date(value).toLocaleString('es-CO', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
+    : '—';
 
 export default function InventoryScreen() {
   const { tenant } = useApp();
   const [tab, setTab] = useState('stock');
-  const [rows, setRows] = useState([]);
+  const [categories, setCategories] = useState([]);
   const [q, setQ] = useState('');
   const [lowOnly, setLowOnly] = useState(false);
+  const [openCategory, setOpenCategory] = useState(null);
+  const [drafts, setDrafts] = useState({});
   const [movements, setMovements] = useState([]);
-  const [adjusting, setAdjusting] = useState(null);
-  const [delta, setDelta] = useState('');
-  const [reason, setReason] = useState('');
+  const [detail, setDetail] = useState(null);
+  const [detailLoading, setDetailLoading] = useState(false);
   const [notice, setNotice] = useState('');
+  const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
 
   const load = useCallback(async () => {
@@ -25,39 +34,89 @@ export default function InventoryScreen() {
       fetch(`/api/inventory?${params}`).then((r) => r.json()),
       fetch('/api/inventory/movements?limit=60').then((r) => r.json()),
     ]);
-    setRows(Array.isArray(inv) ? inv : []);
+    const groups = Array.isArray(inv.categories) ? inv.categories : [];
+    setCategories(groups);
     setMovements(mov.items ?? []);
+    setOpenCategory((current) =>
+      current !== null && groups.some((g) => String(g.id) === String(current))
+        ? current
+        : groups[0] != null
+          ? String(groups[0].id ?? 'uncategorized')
+          : null
+    );
   }, [q, lowOnly]);
 
   useEffect(() => {
     Promise.resolve().then(() => { load(); });
   }, [load]);
 
-  const submitAdjust = async () => {
+  const rows = useMemo(() => categories.flatMap((c) => c.items), [categories]);
+  const byKey = useMemo(() => new Map(rows.map((r) => [rowKey(r), r])), [rows]);
+
+  const pending = useMemo(() => {
+    const result = [];
+    for (const [key, raw] of Object.entries(drafts)) {
+      const row = byKey.get(key);
+      if (!row) continue;
+      const parsed = parseStockQuantity(raw);
+      if (!parsed.ok) {
+        result.push({ key, row, raw, invalid: true });
+      } else if (parsed.value !== Number(row.stock)) {
+        result.push({ key, row, raw, invalid: false, value: parsed.value });
+      }
+    }
+    return result;
+  }, [drafts, byKey]);
+  const pendingKeys = useMemo(() => new Set(pending.map((p) => p.key)), [pending]);
+
+  const setDraft = (key, raw) => {
+    setError('');
+    setDrafts((prev) => ({ ...prev, [key]: raw }));
+  };
+
+  const saveAll = async () => {
+    if (pending.length === 0 || pending.some((p) => p.invalid)) {
+      setError('Revise las cantidades: solo se permiten enteros, decimales o 0');
+      return;
+    }
     setSaving(true);
+    setError('');
     setNotice('');
     try {
-      const res = await fetch('/api/inventory/adjust', {
+      const items = pending.map((p) => ({
+        targetType: p.row.targetType,
+        targetId: p.row.id,
+        stock: p.raw,
+      }));
+      const res = await fetch('/api/inventory/bulk-adjust', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          targetType: adjusting.targetType,
-          targetId: adjusting.id,
-          delta: Number(delta),
-          reason: reason || undefined,
-        }),
+        body: JSON.stringify({ items, reason: 'Conteo de inventario' }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error?.message ?? 'No se pudo ajustar');
-      setAdjusting(null);
-      setDelta('');
-      setReason('');
-      setNotice('Ajuste registrado en kardex');
-      load();
+      if (!res.ok) throw new Error(data.error?.message ?? 'No se pudo guardar');
+      setDrafts({});
+      setNotice(data.updatedCount ? `${data.updatedCount} existencias actualizadas y registradas en el kardex` : 'Sin cambios que guardar');
+      await load();
     } catch (e) {
-      setNotice(e.message);
+      setError(e.message);
     } finally {
       setSaving(false);
+    }
+  };
+
+  const openDetail = async (m) => {
+    setDetailLoading(true);
+    setDetail(null);
+    try {
+      const res = await fetch(`/api/inventory/movements/${m.id}/detail`);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error?.message ?? 'No se pudo cargar el detalle');
+      setDetail(data);
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setDetailLoading(false);
     }
   };
 
@@ -71,6 +130,7 @@ export default function InventoryScreen() {
       </div>
 
       {notice && <div className="rounded-2xl bg-accent/30 border border-line px-4 py-2 text-xs font-medium">{notice}</div>}
+      {error && <div className="rounded-2xl bg-danger/10 text-danger px-4 py-2 text-xs font-medium">{error}</div>}
 
       <div className="flex gap-2">
         <button
@@ -110,102 +170,129 @@ export default function InventoryScreen() {
             </button>
           </div>
 
-          <div className="grid gap-2.5">
-            {rows.map((r) => (
-              <div key={`${r.targetType}-${r.id}`} className="card p-4 flex items-center gap-3">
-                <div className="min-w-0 flex-1">
-                  <div className="font-bold text-sm truncate">{r.name}</div>
-                  <div className="text-[11px] text-muted">
-                    {r.category} · {r.composed ? 'Compuesto (receta)' : 'Directo'} · Mín {r.minStock} {r.unit}
-                  </div>
-                  {r.composed && r.ingredients?.length > 0 && (
-                    <div className="text-[11px] text-muted mt-1">
-                      {r.ingredients.map((i) => `${i.name}: ${i.stock} ${i.unit} (x${i.quantity})`).join(' · ')}
+          {pending.length > 0 && (
+            <div className="card p-3 flex items-center gap-3 sticky top-2 z-20">
+              <div className="text-xs font-bold flex-1">
+                <span className="text-danger">{pending.length} pendiente{pending.length === 1 ? '' : 's'}</span>
+                <span className="text-muted"> · sin guardar</span>
+              </div>
+              <button
+                type="button"
+                onClick={saveAll}
+                disabled={saving || pending.some((p) => p.invalid)}
+                className="touch px-4 rounded-2xl bg-accent text-accentink text-xs font-extrabold flex items-center gap-1.5 disabled:opacity-50"
+              >
+                <Save size={15} /> {saving ? 'Guardando...' : 'Guardar cambios'}
+              </button>
+            </div>
+          )}
+
+          <div className="space-y-2">
+            {categories.length === 0 && <p className="p-6 text-sm text-muted text-center card">Sin existencias para este filtro</p>}
+            {categories.map((group) => {
+              const key = String(group.id ?? 'uncategorized');
+              const isOpen = openCategory === key;
+              const groupPending = group.items.filter((r) => pendingKeys.has(rowKey(r))).length;
+              return (
+                <div key={key} className="card overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => setOpenCategory(isOpen ? null : key)}
+                    className="w-full touch px-4 py-3 flex items-center gap-2 text-left"
+                  >
+                    {isOpen ? <ChevronDown size={17} className="text-muted" /> : <ChevronRight size={17} className="text-muted" />}
+                    <span className="font-extrabold text-sm flex-1">{group.name}</span>
+                    {groupPending > 0 && <span className="text-[11px] font-bold text-danger">{groupPending} pend.</span>}
+                    <span className="text-[11px] text-muted">{group.items.length} ítems</span>
+                  </button>
+                  {isOpen && (
+                    <div className="px-2.5 pb-3 pt-0.5 grid grid-cols-3 gap-2">
+                      {group.items.map((r) => {
+                        const k = rowKey(r);
+                        const isPending = pendingKeys.has(k);
+                        const raw = drafts[k] ?? String(r.stock);
+                        return (
+                          <div key={k} className="rounded-2xl bg-surface2 border border-line p-2.5 space-y-1">
+                            <div className={`text-xs font-bold leading-tight line-clamp-2 ${isPending ? 'text-danger' : ''}`}>
+                              {r.name}
+                            </div>
+                            <div className="text-[10px] text-muted leading-tight">Act. {formatTime(r.lastUpdatedAt)}</div>
+                            <div className="text-[10px] text-muted font-semibold">{r.unit}</div>
+                            <input
+                              type="text"
+                              inputMode="decimal"
+                              value={raw}
+                              onChange={(e) => setDraft(k, e.target.value)}
+                              aria-label={`Cantidad de ${r.name}`}
+                              className={`w-full rounded-xl bg-surface border px-1 py-2 text-center text-sm font-extrabold outline-none ${
+                                isPending ? 'border-danger text-danger' : 'border-line'
+                              }`}
+                            />
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
                 </div>
-                <div className="text-right shrink-0">
-                  <div className={`text-base font-extrabold ${r.stock <= r.minStock ? 'text-danger' : ''}`}>
-                    {r.stock} <span className="text-xs font-normal text-muted">{r.unit}</span>
-                  </div>
-                  <div className="flex items-center gap-1 mt-1">
-                    <button
-                      type="button"
-                      onClick={() => { setAdjusting(r); setDelta('-1'); }}
-                      className="touch rounded-xl bg-surface2 flex items-center justify-center"
-                      aria-label="Restar stock"
-                    >
-                      <Minus size={15} />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => { setAdjusting(r); setDelta('1'); }}
-                      className="touch rounded-xl bg-accent text-accentink flex items-center justify-center"
-                      aria-label="Sumar stock"
-                    >
-                      <Plus size={15} />
-                    </button>
-                  </div>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </>
       ) : (
         <div className="card divide-y divide-line overflow-hidden">
           {movements.length === 0 && <p className="p-6 text-sm text-muted text-center">Sin movimientos</p>}
           {movements.map((m) => (
-            <div key={m.id} className="p-4 flex items-center justify-between gap-3">
+            <button
+              key={m.id}
+              type="button"
+              onClick={() => openDetail(m)}
+              className="w-full touch p-4 flex items-center justify-between gap-3 text-left hover:bg-surface2"
+            >
               <div className="min-w-0">
-                <div className="text-sm font-bold">{m.type} · {m.targetType} #{m.ingredientId ?? m.productId}</div>
-                <div className="text-[11px] text-muted">{m.reference ?? ''} · {new Date(m.createdAt).toLocaleString('es-CO')}</div>
+                <div className="text-sm font-bold truncate">{m.targetName ?? `${m.type} · ${m.targetType} #${m.ingredientId ?? m.productId}`}</div>
+                <div className="text-[11px] text-muted truncate">
+                  {m.type} · {m.userName ?? 'Sistema'} · {new Date(m.createdAt).toLocaleString('es-CO')}
+                </div>
               </div>
               <div className="text-right shrink-0">
                 <div className={`text-sm font-extrabold ${m.delta < 0 ? 'text-danger' : 'text-ok'}`}>
-                  {m.delta > 0 ? '+' : ''}{m.delta}
+                  {m.delta > 0 ? '+' : ''}{m.delta} <span className="text-[10px] font-normal text-muted">{m.unit}</span>
                 </div>
                 <div className="text-[11px] text-muted">Saldo {m.stockAfter}</div>
               </div>
-            </div>
+            </button>
           ))}
         </div>
       )}
 
-      {adjusting && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-end md:items-center justify-center p-0 md:p-4">
-          <div className="bg-surface border border-line w-full md:max-w-sm rounded-t-3xl md:rounded-3xl p-5 space-y-4">
-            <div className="flex items-center justify-between">
-              <h2 className="font-extrabold">Ajustar {adjusting.name}</h2>
-              <button type="button" onClick={() => setAdjusting(null)} className="touch rounded-xl" aria-label="Cerrar"><X size={20} /></button>
+      {(detail || detailLoading) && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-end md:items-center justify-center p-0 md:p-4" onClick={() => setDetail(null)}>
+          <div className="bg-surface border border-line w-full md:max-w-lg max-h-[90dvh] rounded-t-3xl md:rounded-3xl flex flex-col overflow-hidden" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between px-5 py-4 border-b border-line">
+              <div>
+                <h2 className="font-extrabold">Detalle del movimiento</h2>
+                {detail && (
+                  <p className="text-[11px] text-muted">
+                    {detail.group.userName} · {new Date(detail.group.createdAt).toLocaleString('es-CO')} · {detail.group.reference ?? detail.group.type}
+                  </p>
+                )}
+              </div>
+              <button type="button" onClick={() => setDetail(null)} className="touch rounded-xl" aria-label="Cerrar"><X size={20} /></button>
             </div>
-            <p className="text-xs text-muted">Stock actual: {adjusting.stock} {adjusting.unit}</p>
-            <div>
-              <label className="text-xs font-bold text-muted">Delta (+ o -)</label>
-              <input
-                type="number"
-                step="0.01"
-                value={delta}
-                onChange={(e) => setDelta(e.target.value)}
-                className="w-full rounded-2xl bg-surface2 border border-line px-4 py-3 text-base font-bold"
-              />
+            <div className="p-5 overflow-y-auto space-y-2 flex-1">
+              {detailLoading && <p className="text-sm text-muted text-center">Cargando...</p>}
+              {detail?.items?.map((item) => (
+                <div key={item.id} className="rounded-2xl bg-surface2 p-3 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="text-sm font-bold truncate">{item.targetName}</div>
+                    <div className="text-[11px] text-muted">{item.stockBefore} → {item.stockAfter} {item.unit} · {item.type}</div>
+                  </div>
+                  <div className={`text-base font-extrabold shrink-0 ${item.delta < 0 ? 'text-danger' : 'text-ok'}`}>
+                    {item.delta > 0 ? '+' : ''}{item.delta} {item.unit}
+                  </div>
+                </div>
+              ))}
             </div>
-            <div>
-              <label className="text-xs font-bold text-muted">Motivo</label>
-              <input
-                value={reason}
-                onChange={(e) => setReason(e.target.value)}
-                placeholder="Conteo físico, merma, reposición..."
-                className="w-full rounded-2xl bg-surface2 border border-line px-4 py-3 text-sm"
-              />
-            </div>
-            <button
-              type="button"
-              disabled={saving || !Number(delta)}
-              onClick={submitAdjust}
-              className="touch w-full rounded-2xl bg-accent text-accentink font-extrabold disabled:opacity-50"
-            >
-              {saving ? 'Guardando...' : 'Aplicar ajuste'}
-            </button>
           </div>
         </div>
       )}
