@@ -1,5 +1,5 @@
-﻿import EntityPage from '@/ui/EntityPage';
+﻿import AlertsScreen from '@/ui/alerts/AlertsScreen';
 
 export default function AlertsPage() {
-  return <EntityPage entityKey="alerts" />;
+  return <AlertsScreen />;
 }

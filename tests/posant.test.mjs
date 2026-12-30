@@ -29,7 +29,10 @@ import { getEntity } from '@/config/entities';
 import {
   businessDayStart, businessDayEnd, businessDayKey, businessDayRangeFromKey,
   businessDayStartFromKey, calendarDayRangeFromKey, addDaysToKey, movingAverage, variationPercent,
+  parseAlertTime, formatDateTimeLocalInAppZone,
 } from '@/lib/business-day';
+import { advanceWeeklyUntilFuture } from '@/application/notifications/alert-schedule';
+import { urlBase64ToUint8Array } from '@/lib/vapid-key';
 
 const ctx = {
   tenantId: 1,
@@ -652,4 +655,18 @@ test('SPEC-0012: groupMovementRows colapsa BULK_ADJUST y respeta fechas civiles 
   const range = calendarDayRangeFromKey('2026-12-30');
   assert.equal(range.start.toISOString(), '2026-12-30T05:00:00.000Z');
   assert.equal(range.endExclusive.toISOString(), '2026-12-31T05:00:00.000Z');
+});
+
+// 21. SPEC-0013: programación semanal en APP_TIMEZONE y claves VAPID
+test('SPEC-0013: repetición semanal conserva hora local y parsea datetime-local en APP_TIMEZONE', () => {
+  const scheduled = parseAlertTime('2026-12-30T15:30');
+  assert.equal(scheduled.toISOString(), '2026-12-30T20:30:00.000Z');
+  assert.equal(formatDateTimeLocalInAppZone(scheduled), '2026-12-30T15:30');
+  assert.equal(parseAlertTime('2026-12-30T20:30:00.000Z').toISOString(), '2026-12-30T20:30:00.000Z');
+  const next = advanceWeeklyUntilFuture(scheduled, new Date('2026-12-30T21:00:00.000Z'));
+  assert.equal(formatDateTimeLocalInAppZone(next), '2027-01-06T15:30');
+  const lagging = advanceWeeklyUntilFuture(scheduled, new Date('2027-01-20T21:00:00.000Z'));
+  assert.equal(formatDateTimeLocalInAppZone(lagging), '2027-01-27T15:30');
+  assert.equal(urlBase64ToUint8Array('AQID').length, 3);
+  assert.deepEqual([...urlBase64ToUint8Array('AQID')], [1, 2, 3]);
 });

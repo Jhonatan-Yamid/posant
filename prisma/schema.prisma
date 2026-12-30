@@ -512,15 +512,17 @@ model SaleProductAddition {
 }
 
 model Alert {
-  id           Int      @id @default(autoincrement())
+  id           Int       @id @default(autoincrement())
   tenantId     Int
   title        String
   description  String
   alertTime    DateTime
   repeatDay    Int?
-  repeatWeekly Boolean  @default(false)
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  repeatWeekly Boolean   @default(false)
+  isActive     Boolean   @default(true)
+  lastSentAt   DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 

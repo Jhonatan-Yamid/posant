@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import { NAV_ITEMS, MORE_ITEMS, can } from '@/config/permissions';
 import ThemeApplier from '@/ui/layout/ThemeApplier';
+import PushOptIn from '@/ui/pwa/PushOptIn';
 
 const ICONS = {
   ShoppingBag, Boxes, LayoutGrid, Package, Leaf, Truck, Receipt,
@@ -119,14 +120,17 @@ export default function AppShell({ user, tenant, children }) {
                 </div>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={() => signOut({ callbackUrl: '/login' })}
-              className="touch md:hidden rounded-2xl px-3 bg-surface border border-line text-muted"
-              title="Salir"
-            >
-              <LogOut size={18} />
-            </button>
+            <div className="flex items-center gap-2">
+              <PushOptIn />
+              <button
+                type="button"
+                onClick={() => signOut({ callbackUrl: '/login' })}
+                className="touch md:hidden rounded-2xl px-3 bg-surface border border-line text-muted"
+                title="Salir"
+              >
+                <LogOut size={18} />
+              </button>
+            </div>
           </header>
 
           <main className="flex-1 px-3 md:px-6 pt-4 pb-36 md:pb-8 max-w-5xl w-full mx-auto">

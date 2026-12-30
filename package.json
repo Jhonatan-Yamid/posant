@@ -13,7 +13,8 @@
     "test:smoke": "node tests/smoke.mjs",
     "db:migrate": "prisma migrate dev --schema prisma/schema.prisma",
     "db:seed": "prisma db seed",
-    "cash:close-due": "node --import ./tests/register-alias.mjs scripts/close-due-cash.mjs"
+    "cash:close-due": "node --import ./tests/register-alias.mjs scripts/close-due-cash.mjs",
+    "alerts:send-due": "node --import ./tests/register-alias.mjs scripts/send-due-alerts.mjs"
   },
   "prisma": {
     "seed": "node prisma/seed.js"
@@ -25,12 +26,14 @@
     "bcryptjs": "^3.0.3",
     "clsx": "^2.1.1",
     "date-fns": "^4.4.0",
+    "imapflow": "^2.15.3",
     "lucide-react": "^1.96.0",
     "next": "16.5.3",
     "next-auth": "^4.24.15",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "react-hook-form": "^7.94.0",
+    "web-push": "^4.0.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {

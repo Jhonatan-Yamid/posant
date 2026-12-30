@@ -131,6 +131,32 @@ export function calendarDayRangeFromKey(key) {
   return { start, endExclusive };
 }
 
+// Formato YYYY-MM-DDTHH:mm de <input type="datetime-local"> en APP_TIMEZONE.
+export function formatDateTimeLocalInAppZone(value) {
+  if (!value) return '';
+  const d = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(d.getTime())) return '';
+  const { year, month, day, hour, minute } = zonedParts(d);
+  return `${formatDateKey(year, month, day)}T${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
+}
+
+// Interpreta datetime-local (sin sufijo) como hora local de APP_TIMEZONE; ISO con zona se respeta.
+export function parseAlertTime(value) {
+  const text = String(value ?? '').trim();
+  if (!text) throw new RangeError('Fecha y hora requerida');
+  if (/(?:Z|[+-]\d{2}:?\d{2})$/i.test(text)) {
+    const d = new Date(text);
+    if (Number.isNaN(d.getTime())) throw new RangeError('Fecha y hora inválida');
+    return d;
+  }
+  const m = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?$/.exec(text);
+  if (!m) throw new RangeError('Fecha y hora inválida');
+  return zonedDateTimeToUtc({
+    year: Number(m[1]), month: Number(m[2]), day: Number(m[3]),
+    hour: Number(m[4]), minute: Number(m[5]), second: Number(m[6] ?? 0),
+  });
+}
+
 export function businessDayRangeFromKey(key) {
   const normalized = String(key).slice(0, 10);
   const start = businessDayStartFromKey(normalized);

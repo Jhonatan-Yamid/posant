@@ -6,6 +6,12 @@
       "timezone": "America/Bogota",
       "path": "/api/cron/close-cash-sessions",
       "requestMethod": "POST"
+    },
+    "send-alerts-hourly": {
+      "schedule": "0 * * * *",
+      "timezone": "America/Bogota",
+      "path": "/api/cron/send-alerts",
+      "requestMethod": "POST"
     }
   }
 }

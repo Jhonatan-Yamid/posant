@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { productSchema, categorySchema, ingredientSchema, userSchema, branchSchema } from '@/config/schemas';
 import { UNIT_FIELD_OPTIONS } from '@/config/units';
+import { parseAlertTime } from '@/lib/business-day';
 
 const moneyField = (name, label, required = true) => ({
   name,
@@ -217,10 +218,19 @@ export const ENTITIES = {
     schema: z.object({
       title: z.string().min(1).max(160),
       description: z.string().min(1).max(1000),
-      alertTime: z.string().datetime().or(z.string()),
+      alertTime: z.string().transform((v, ctx) => {
+        try {
+          return parseAlertTime(v);
+        } catch {
+          ctx.addIssue({ code: 'custom', message: 'Fecha y hora inválida' });
+          return z.NEVER;
+        }
+      }),
       repeatDay: z.number().int().min(0).max(7).nullable().optional(),
       repeatWeekly: z.boolean().default(false),
+      isActive: z.boolean().default(true),
     }),
+    defaultOrder: { alertTime: 'asc' },
     columns: [
       { key: 'title', label: 'Título', primary: true },
       { key: 'description', label: 'Descripción' },
@@ -229,8 +239,9 @@ export const ENTITIES = {
     fields: [
       { name: 'title', label: 'Título', type: 'text', required: true },
       { name: 'description', label: 'Descripción', type: 'textarea', required: true },
-      { name: 'alertTime', label: 'Fecha y hora', type: 'datetime-local', required: true },
-      { name: 'repeatWeekly', label: 'Repetir semanalmente', type: 'boolean' },
+      { name: 'alertTime', label: 'Fecha y hora (hora del negocio)', type: 'datetime-local', required: true },
+      { name: 'repeatWeekly', label: 'Repetir semanalmente (misma hora)', type: 'boolean' },
+      { name: 'isActive', label: 'Activa', type: 'boolean', default: true },
     ],
   },
   users: {

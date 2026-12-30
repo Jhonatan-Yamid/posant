@@ -1,4 +1,4 @@
-const CACHE = 'posant-shell-v1';
+const CACHE = 'posant-shell-v2';
 const SHELL = ['/', '/pos', '/login', '/manifest.webmanifest', '/icons/icon-192.svg'];
 
 self.addEventListener('install', (event) => {
@@ -43,4 +43,33 @@ self.addEventListener('fetch', (event) => {
   if (request.mode === 'navigate') {
     event.respondWith(fetch(request).catch(() => caches.match('/pos')));
   }
+});
+
+self.addEventListener('push', (event) => {
+  let payload = {};
+  try {
+    payload = event.data ? event.data.json() : {};
+  } catch {
+    payload = { title: 'POSANT', body: event.data ? event.data.text() : '' };
+  }
+  const title = payload.title || 'POSANT';
+  const options = {
+    body: payload.body || '',
+    icon: '/icons/icon-192.svg',
+    badge: '/icons/icon-192.svg',
+    data: { url: payload.url || '/' },
+  };
+  event.waitUntil(self.registration.showNotification(title, options));
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const target = new URL(event.notification.data?.url || '/', self.location.origin).href;
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
+      const existing = clients.find((c) => c.url === target) || clients[0];
+      if (existing && 'focus' in existing) return existing.focus();
+      return self.clients.openWindow(target);
+    })
+  );
 });

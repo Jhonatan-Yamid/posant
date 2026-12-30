@@ -1,0 +1,4 @@
+-- AlterTable
+ALTER TABLE `Alert`
+  ADD COLUMN `isActive` BOOLEAN NOT NULL DEFAULT true,
+  ADD COLUMN `lastSentAt` DATETIME(3) NULL;

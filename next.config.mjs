@@ -2,6 +2,7 @@
 const nextConfig = {
   /* config options here */
   cacheComponents: false,
+  serverExternalPackages: ['web-push', 'imapflow'],
   turbopack: {
     rules: {
       "*.css": {
