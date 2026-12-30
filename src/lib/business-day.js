@@ -122,6 +122,15 @@ export const businessDayStart = (date = new Date()) => businessDayStartFromKey(b
 export const businessDayEnd = (date = new Date()) =>
   businessDayStartFromKey(addDaysToKey(businessDayKey(date), 1));
 
+// Rango de un día civil (00:00–00:00 siguiente) en APP_TIMEZONE para filtros de fecha.
+export function calendarDayRangeFromKey(key) {
+  const { year, month, day } = parseDateKey(key);
+  const start = zonedDateTimeToUtc({ year, month, day, hour: 0, minute: 0, second: 0, millisecond: 0 });
+  const { year: y, month: m, day: d } = parseDateKey(addDaysToKey(key, 1));
+  const endExclusive = zonedDateTimeToUtc({ year: y, month: m, day: d, hour: 0, minute: 0, second: 0, millisecond: 0 });
+  return { start, endExclusive };
+}
+
 export function businessDayRangeFromKey(key) {
   const normalized = String(key).slice(0, 10);
   const start = businessDayStartFromKey(normalized);

@@ -4,6 +4,12 @@ import prisma from '@/infrastructure/db/prisma/client';
 import { badRequest, conflict, notFound } from '@/core/errors';
 import { adjustStockAtomic, assertAdjustableProduct, inventoryMode } from '@/core/inventory/stock-policy';
 import { parseStockQuantity } from '@/core/inventory/stock-input';
+import { addDaysToKey, calendarDayRangeFromKey, isDateKey } from '@/lib/business-day';
+
+export const STOCK_MOVEMENT_TYPES = new Set([
+  'SALE_DEDUCTION', 'SALE_REVERSAL', 'PURCHASE_IN', 'ADJUSTMENT', 'WASTE', 'RETURN',
+]);
+const BULK_REFERENCE = 'BULK_ADJUST:';
 
 const TX_OPTIONS = { maxWait: 10000, timeout: 30000 };
 const round = (n) => Math.round((Number(n) + Number.EPSILON) * 10000) / 10000;
@@ -237,24 +243,58 @@ export async function getMovementDetail(ctx, id) {
   };
 }
 
-export async function getMovements(ctx, { targetType, targetId, page = 1, limit = 50 } = {}) {
+// Colapsa todas las filas de una actualización masiva (BULK_ADJUST:*) en un renglón
+// con título agrupador, conservando el id representativo para abrir /movements/[id]/detail.
+export function groupMovementRows(rows) {
+  const groups = new Map();
+  const entries = [];
+  for (const row of rows) {
+    const reference = String(row.reference ?? '');
+    if (reference.startsWith(BULK_REFERENCE)) {
+      const key = row.groupId ? `g:${row.groupId}` : `r:${reference}`;
+      let group = groups.get(key);
+      if (!group) {
+        group = {
+          ...row,
+          isGroup: true,
+          type: 'BULK_ADJUST',
+          title: reference.slice(BULK_REFERENCE.length) || 'Actualización masiva',
+          itemCount: 0,
+        };
+        groups.set(key, group);
+        entries.push(group);
+      }
+      group.itemCount += 1;
+      continue;
+    }
+    entries.push({ ...row, isGroup: false, title: row.targetName, itemCount: 1 });
+  }
+  return entries;
+}
+
+export async function getMovements(ctx, {
+  targetType, targetId, q = '', type = '', from = '', to = '', page = 1, limit = 60,
+} = {}) {
   const where = { tenantId: ctx.tenantId, branchId: ctx.branchId };
   if (targetType) where.targetType = targetType;
   if (targetId) where[targetType === 'INGREDIENT' ? 'ingredientId' : 'productId'] = Number(targetId);
-  const take = Math.min(Math.max(Number(limit) || 50, 1), 200);
-  const skip = (Math.max(Number(page) || 1, 1) - 1) * take;
-  const [items, total] = await Promise.all([
-    prisma.inventoryMovement.findMany({
-      where,
-      orderBy: { createdAt: 'desc' },
-      skip,
-      take,
-      include: { createdBy: { select: { id: true, username: true } } },
-    }),
-    prisma.inventoryMovement.count({ where }),
-  ]);
-  const productIds = [...new Set(items.filter((m) => m.targetType === 'PRODUCT' && m.productId).map((m) => m.productId))];
-  const ingredientIds = [...new Set(items.filter((m) => m.targetType === 'INGREDIENT' && m.ingredientId).map((m) => m.ingredientId))];
+  if (type === 'BULK_ADJUST') where.reference = { startsWith: BULK_REFERENCE };
+  else if (STOCK_MOVEMENT_TYPES.has(type)) where.type = type;
+  const createdAt = {};
+  if (isDateKey(from)) createdAt.gte = calendarDayRangeFromKey(from).start;
+  if (isDateKey(to)) createdAt.lt = calendarDayRangeFromKey(addDaysToKey(to, 1)).start;
+  if (Object.keys(createdAt).length) where.createdAt = createdAt;
+
+  // Escaneo acotado de los movimientos más recientes que cumplen los filtros de BD;
+  // el filtro libre se aplica también sobre nombre de producto/ingrediente resuelto.
+  const raw = await prisma.inventoryMovement.findMany({
+    where,
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    take: 500,
+    include: { createdBy: { select: { id: true, username: true } } },
+  });
+  const productIds = [...new Set(raw.filter((m) => m.targetType === 'PRODUCT' && m.productId).map((m) => m.productId))];
+  const ingredientIds = [...new Set(raw.filter((m) => m.targetType === 'INGREDIENT' && m.ingredientId).map((m) => m.ingredientId))];
   const [productRows, ingredientRows] = await Promise.all([
     productIds.length
       ? prisma.product.findMany({ where: { tenantId: ctx.tenantId, id: { in: productIds } }, select: { id: true, name: true, typeUnity: true } })
@@ -265,19 +305,27 @@ export async function getMovements(ctx, { targetType, targetId, page = 1, limit 
   ]);
   const productMap = new Map(productRows.map((p) => [p.id, p]));
   const ingredientMap = new Map(ingredientRows.map((i) => [i.id, i]));
+  const mapped = raw.map((m) => {
+    const target = m.targetType === 'INGREDIENT' ? ingredientMap.get(m.ingredientId) : productMap.get(m.productId);
+    return {
+      ...m,
+      targetName: target?.name ?? `${m.targetType} #${m.ingredientId ?? m.productId}`,
+      unit: target?.typeUnity ?? 'und',
+      stockBefore: round(m.stockAfter - m.delta),
+      userName: m.createdBy?.username ?? 'Sistema',
+    };
+  });
+  const term = String(q).trim().toLowerCase();
+  const matched = term
+    ? mapped.filter((m) => [m.targetName, m.userName, m.reference, m.type].some((v) => String(v ?? '').toLowerCase().includes(term)))
+    : mapped;
+  const grouped = groupMovementRows(matched);
+  const take = Math.min(Math.max(Number(limit) || 60, 1), 200);
+  const pageNum = Math.max(Number(page) || 1, 1);
   return {
-    items: items.map((m) => {
-      const target = m.targetType === 'INGREDIENT' ? ingredientMap.get(m.ingredientId) : productMap.get(m.productId);
-      return {
-        ...m,
-        targetName: target?.name ?? `${m.targetType} #${m.ingredientId ?? m.productId}`,
-        unit: target?.typeUnity ?? 'und',
-        stockBefore: round(m.stockAfter - m.delta),
-        userName: m.createdBy?.username ?? 'Sistema',
-      };
-    }),
-    total,
-    page,
+    items: grouped.slice((pageNum - 1) * take, pageNum * take),
+    total: grouped.length,
+    page: pageNum,
     limit: take,
   };
 }

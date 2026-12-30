@@ -17,23 +17,33 @@ export default function InventoryScreen() {
   const [openCategory, setOpenCategory] = useState(null);
   const [drafts, setDrafts] = useState({});
   const [movements, setMovements] = useState([]);
+  const [movQ, setMovQ] = useState('');
+  const [movType, setMovType] = useState('');
+  const [movFrom, setMovFrom] = useState('');
+  const [movTo, setMovTo] = useState('');
   const [detail, setDetail] = useState(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
 
+  const loadMovements = useCallback(async () => {
+    const params = new URLSearchParams({ limit: '60' });
+    if (movQ.trim()) params.set('q', movQ.trim());
+    if (movType) params.set('type', movType);
+    if (movFrom) params.set('from', movFrom);
+    if (movTo) params.set('to', movTo);
+    const mov = await fetch(`/api/inventory/movements?${params}`).then((r) => r.json());
+    setMovements(mov.items ?? []);
+  }, [movQ, movType, movFrom, movTo]);
+
   const load = useCallback(async () => {
     const params = new URLSearchParams();
     if (q) params.set('q', q);
     if (lowOnly) params.set('lowOnly', 'true');
-    const [inv, mov] = await Promise.all([
-      fetch(`/api/inventory?${params}`).then((r) => r.json()),
-      fetch('/api/inventory/movements?limit=60').then((r) => r.json()),
-    ]);
+    const inv = await fetch(`/api/inventory?${params}`).then((r) => r.json());
     const groups = Array.isArray(inv.categories) ? inv.categories : [];
     setCategories(groups);
-    setMovements(mov.items ?? []);
     setOpenCategory((current) =>
       current !== null && groups.some((g) => String(g.id) === String(current))
         ? current
@@ -46,6 +56,10 @@ export default function InventoryScreen() {
   useEffect(() => {
     Promise.resolve().then(() => { load(); });
   }, [load]);
+
+  useEffect(() => {
+    Promise.resolve().then(() => { loadMovements(); });
+  }, [loadMovements]);
 
   const rows = useMemo(() => categories.flatMap((c) => c.items), [categories]);
   const byKey = useMemo(() => new Map(rows.map((r) => [rowKey(r), r])), [rows]);
@@ -94,7 +108,7 @@ export default function InventoryScreen() {
       if (!res.ok) throw new Error(data.error?.message ?? 'No se pudo guardar');
       setDrafts({});
       setNotice(data.updatedCount ? `${data.updatedCount} existencias actualizadas y registradas en el kardex` : 'Sin cambios que guardar');
-      await load();
+      await Promise.all([load(), loadMovements()]);
     } catch (e) {
       setError(e.message);
     } finally {
@@ -238,30 +252,98 @@ export default function InventoryScreen() {
           </div>
         </>
       ) : (
-        <div className="card divide-y divide-line overflow-hidden">
-          {movements.length === 0 && <p className="p-6 text-sm text-muted text-center">Sin movimientos</p>}
-          {movements.map((m) => (
-            <button
-              key={m.id}
-              type="button"
-              onClick={() => openDetail(m)}
-              className="w-full touch p-4 flex items-center justify-between gap-3 text-left hover:bg-surface2"
-            >
-              <div className="min-w-0">
-                <div className="text-sm font-bold truncate">{m.targetName ?? `${m.type} · ${m.targetType} #${m.ingredientId ?? m.productId}`}</div>
-                <div className="text-[11px] text-muted truncate">
-                  {m.type} · {m.userName ?? 'Sistema'} · {new Date(m.createdAt).toLocaleString('es-CO')}
-                </div>
+        <>
+          <div className="card p-3 space-y-2">
+            <div className="flex flex-wrap gap-2">
+              <div className="pill flex items-center gap-2 px-3 flex-1 min-w-[180px]">
+                <Search size={16} className="text-muted" />
+                <input
+                  value={movQ}
+                  onChange={(e) => setMovQ(e.target.value)}
+                  placeholder="Producto, ingrediente, usuario..."
+                  aria-label="Buscar en kardex"
+                  className="bg-transparent outline-none py-2 w-full text-xs"
+                />
               </div>
-              <div className="text-right shrink-0">
-                <div className={`text-sm font-extrabold ${m.delta < 0 ? 'text-danger' : 'text-ok'}`}>
-                  {m.delta > 0 ? '+' : ''}{m.delta} <span className="text-[10px] font-normal text-muted">{m.unit}</span>
+              <select
+                value={movType}
+                onChange={(e) => setMovType(e.target.value)}
+                aria-label="Tipo de movimiento"
+                className="pill px-3 py-2 text-xs font-bold bg-surface outline-none"
+              >
+                <option value="">Todos los tipos</option>
+                <option value="BULK_ADJUST">Actualización masiva</option>
+                <option value="ADJUSTMENT">ADJUSTMENT</option>
+                <option value="SALE_DEDUCTION">SALE_DEDUCTION</option>
+                <option value="SALE_REVERSAL">SALE_REVERSAL</option>
+                <option value="PURCHASE_IN">PURCHASE_IN</option>
+                <option value="WASTE">WASTE</option>
+                <option value="RETURN">RETURN</option>
+              </select>
+              <button
+                type="button"
+                onClick={() => { setMovQ(''); setMovType(''); setMovFrom(''); setMovTo(''); }}
+                className="touch px-3 rounded-2xl bg-surface border border-line text-xs font-bold"
+              >
+                Limpiar
+              </button>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <label className="flex items-center gap-1.5 text-muted font-semibold">
+                Desde
+                <input
+                  type="date"
+                  value={movFrom}
+                  onChange={(e) => setMovFrom(e.target.value)}
+                  aria-label="Desde"
+                  className="pill px-2 py-1.5 text-xs bg-surface outline-none"
+                />
+              </label>
+              <label className="flex items-center gap-1.5 text-muted font-semibold">
+                Hasta
+                <input
+                  type="date"
+                  value={movTo}
+                  onChange={(e) => setMovTo(e.target.value)}
+                  aria-label="Hasta"
+                  className="pill px-2 py-1.5 text-xs bg-surface outline-none"
+                />
+              </label>
+            </div>
+          </div>
+          <div className="card divide-y divide-line overflow-hidden">
+            {movements.length === 0 && <p className="p-6 text-sm text-muted text-center">Sin movimientos</p>}
+            {movements.map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => openDetail(m)}
+                className="w-full touch p-4 flex items-center justify-between gap-3 text-left hover:bg-surface2"
+              >
+                <div className="min-w-0">
+                  <div className="text-sm font-bold truncate">
+                    {m.isGroup ? `${m.title} · ${m.itemCount} ítems` : (m.targetName ?? `${m.type} · ${m.targetType} #${m.ingredientId ?? m.productId}`)}
+                  </div>
+                  <div className="text-[11px] text-muted truncate">
+                    {m.isGroup ? 'Actualización masiva' : m.type} · {m.userName ?? 'Sistema'} · {new Date(m.createdAt).toLocaleString('es-CO')}
+                  </div>
                 </div>
-                <div className="text-[11px] text-muted">Saldo {m.stockAfter}</div>
-              </div>
-            </button>
-          ))}
-        </div>
+                <div className="text-right shrink-0">
+                  {m.isGroup ? (
+                    <span className="pill px-2 py-1 text-[11px] font-bold">Ver detalle</span>
+                  ) : (
+                    <>
+                      <div className={`text-sm font-extrabold ${m.delta < 0 ? 'text-danger' : 'text-ok'}`}>
+                        {m.delta > 0 ? '+' : ''}{m.delta} <span className="text-[10px] font-normal text-muted">{m.unit}</span>
+                      </div>
+                      <div className="text-[11px] text-muted">Saldo {m.stockAfter}</div>
+                    </>
+                  )}
+                </div>
+              </button>
+            ))}
+          </div>
+        </>
       )}
 
       {(detail || detailLoading) && (

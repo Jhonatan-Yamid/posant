@@ -5,7 +5,7 @@ import { can, PERMISSIONS } from '@/config/permissions';
 import { userSchema, branchSchema, categorySchema, productSchema, ingredientSchema, platformTenantSchema } from '@/config/schemas';
 import { UNIT_OPTIONS } from '@/config/units';
 import { parseStockQuantity } from '@/core/inventory/stock-input';
-import { movementGroupWhere } from '@/application/inventory/inventory-service';
+import { movementGroupWhere, groupMovementRows } from '@/application/inventory/inventory-service';
 import CapabilityRegistry from '@/modules/registry/capability-registry';
 import { getInventoryStrategy } from '@/modules/strategies/inventory';
 import { applyStockChanges } from '@/core/inventory/stock-policy';
@@ -28,7 +28,7 @@ import { NAV_ITEMS, MORE_ITEMS } from '@/config/permissions';
 import { getEntity } from '@/config/entities';
 import {
   businessDayStart, businessDayEnd, businessDayKey, businessDayRangeFromKey,
-  businessDayStartFromKey, addDaysToKey, movingAverage, variationPercent,
+  businessDayStartFromKey, calendarDayRangeFromKey, addDaysToKey, movingAverage, variationPercent,
 } from '@/lib/business-day';
 
 const ctx = {
@@ -629,4 +629,27 @@ test('SPEC-0011: formatRelativeAge devuelve (hoy), (1 día) o (N días)', () => 
   assert.equal(formatRelativeAge(null, now), '—');
   assert.equal(formatRelativeAge('no-fecha', now), '—');
   assert.equal(formatRelativeAge(new Date(now + 3600000).toISOString(), now), '(hoy)');
+});
+
+// 20. SPEC-0012: actualizaciones masivas colapsadas en un renglón con título agrupador
+test('SPEC-0012: groupMovementRows colapsa BULK_ADJUST y respeta fechas civiles en APP_TIMEZONE', () => {
+  const base = { type: 'ADJUSTMENT', createdBy: { username: 'admin' }, createdAt: new Date('2026-12-30T15:00:00Z') };
+  const rows = [
+    { ...base, id: 3, groupId: 'g-1', reference: 'BULK_ADJUST:Conteo de inventario', targetName: 'Pan', delta: -2 },
+    { ...base, id: 2, groupId: 'g-1', reference: 'BULK_ADJUST:Conteo de inventario', targetName: 'Lechuga', delta: 3 },
+    { ...base, id: 1, reference: 'SALE:55', targetName: 'Cerveza', delta: -1 },
+  ];
+  const grouped = groupMovementRows(rows);
+  assert.equal(grouped.length, 2);
+  assert.equal(grouped[0].isGroup, true);
+  assert.equal(grouped[0].id, 3);
+  assert.equal(grouped[0].title, 'Conteo de inventario');
+  assert.equal(grouped[0].itemCount, 2);
+  assert.equal(grouped[0].type, 'BULK_ADJUST');
+  assert.equal(grouped[1].isGroup, false);
+  assert.equal(grouped[1].title, 'Cerveza');
+  assert.equal(grouped[1].itemCount, 1);
+  const range = calendarDayRangeFromKey('2026-12-30');
+  assert.equal(range.start.toISOString(), '2026-12-30T05:00:00.000Z');
+  assert.equal(range.endExclusive.toISOString(), '2026-12-31T05:00:00.000Z');
 });
