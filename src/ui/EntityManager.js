@@ -23,15 +23,41 @@ export default function EntityManager({ entity, permissions, optionSets = {}, ex
   const [notice, setNotice] = useState('');
   const [extraOptions, setExtraOptions] = useState({});
 
+  const isGrouped = Boolean(entity.groupBy);
+
   const load = useCallback(async () => {
-    const params = new URLSearchParams({ page: String(page), limit: String(limit) });
-    if (q) params.set('q', q);
-    const res = await fetch(`${entity.apiPath}?${params}`);
-    if (!res.ok) return;
-    const data = await res.json();
-    setItems(data.items ?? []);
-    setTotal(data.total ?? 0);
-  }, [entity.apiPath, page, limit, q]);
+    if (!isGrouped) {
+      const params = new URLSearchParams({ page: String(page), limit: String(limit) });
+      if (q) params.set('q', q);
+      const res = await fetch(`${entity.apiPath}?${params}`);
+      if (!res.ok) return;
+      const data = await res.json();
+      setItems(data.items ?? []);
+      setTotal(data.total ?? 0);
+      return;
+    }
+
+    const batchLimit = 200;
+    let currentPage = 1;
+    let collected = [];
+    let totalCount = 0;
+
+    while (true) {
+      const params = new URLSearchParams({ page: String(currentPage), limit: String(batchLimit) });
+      if (q) params.set('q', q);
+      const res = await fetch(`${entity.apiPath}?${params}`);
+      if (!res.ok) return;
+      const data = await res.json();
+      const batch = data.items ?? [];
+      totalCount = Number(data.total ?? batch.length);
+      collected = collected.concat(batch);
+      if (collected.length >= totalCount || batch.length < batchLimit) break;
+      currentPage += 1;
+    }
+
+    setItems(collected);
+    setTotal(totalCount);
+  }, [entity.apiPath, isGrouped, page, limit, q]);
 
   useEffect(() => {
     Promise.resolve().then(() => { load(); });
