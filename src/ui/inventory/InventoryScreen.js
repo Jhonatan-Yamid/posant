@@ -211,10 +211,10 @@ export default function InventoryScreen() {
                         return (
                           <div key={k} className="space-y-0.5">
                             <div className="flex items-baseline justify-between gap-2">
-                              <span className="text-[10px] text-muted shrink-0">{formatRelativeAge(r.lastUpdatedAt)}</span>
-                              <span className={`text-xs font-bold leading-tight text-right truncate ${isPending ? 'text-danger' : ''}`}>
+                              <span className={`text-xs font-bold leading-tight truncate ${isPending ? 'text-danger' : ''}`}>
                                 {r.name}
                               </span>
+                              <span className="text-[10px] text-muted shrink-0 text-right">{formatRelativeAge(r.lastUpdatedAt)}</span>
                             </div>
                             <div className="text-[10px] text-muted font-semibold leading-tight">{r.unit}</div>
                             <input
