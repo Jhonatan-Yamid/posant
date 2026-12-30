@@ -4,12 +4,9 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Search, History, X, AlertTriangle, ChevronDown, ChevronRight, Save } from 'lucide-react';
 import { useApp } from '@/ui/layout/AppProvider';
 import { parseStockQuantity } from '@/core/inventory/stock-input';
+import { formatRelativeAge } from '@/lib/relative-age';
 
 const rowKey = (r) => `${r.targetType}:${r.id}`;
-const formatTime = (value) =>
-  value
-    ? new Date(value).toLocaleString('es-CO', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
-    : '—';
 
 export default function InventoryScreen() {
   const { tenant } = useApp();
@@ -206,18 +203,20 @@ export default function InventoryScreen() {
                     <span className="text-[11px] text-muted">{group.items.length} ítems</span>
                   </button>
                   {isOpen && (
-                    <div className="px-2.5 pb-3 pt-0.5 grid grid-cols-3 gap-2">
+                    <div className="px-3 pb-3 pt-1 grid grid-cols-3 gap-x-4 gap-y-4">
                       {group.items.map((r) => {
                         const k = rowKey(r);
                         const isPending = pendingKeys.has(k);
                         const raw = drafts[k] ?? String(r.stock);
                         return (
-                          <div key={k} className="rounded-2xl bg-surface2 border border-line p-2.5 space-y-1">
-                            <div className={`text-xs font-bold leading-tight line-clamp-2 ${isPending ? 'text-danger' : ''}`}>
-                              {r.name}
+                          <div key={k} className="space-y-0.5">
+                            <div className="flex items-baseline justify-between gap-2">
+                              <span className="text-[10px] text-muted shrink-0">{formatRelativeAge(r.lastUpdatedAt)}</span>
+                              <span className={`text-xs font-bold leading-tight text-right truncate ${isPending ? 'text-danger' : ''}`}>
+                                {r.name}
+                              </span>
                             </div>
-                            <div className="text-[10px] text-muted leading-tight">Act. {formatTime(r.lastUpdatedAt)}</div>
-                            <div className="text-[10px] text-muted font-semibold">{r.unit}</div>
+                            <div className="text-[10px] text-muted font-semibold leading-tight">{r.unit}</div>
                             <input
                               type="text"
                               inputMode="decimal"

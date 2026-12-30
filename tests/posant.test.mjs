@@ -17,6 +17,7 @@ import { groupSaleProducts, groupSaleProductsByCategory } from '@/core/sales/sal
 import { formatThousands, parseThousands, autofillTransfer } from '@/core/sales/money-input';
 import { enforceTenantScope, runWithTenant } from '@/infrastructure/db/prisma/tenant-guard';
 import { accentInkFor } from '@/lib/theme';
+import { formatRelativeAge } from '@/lib/relative-age';
 import { extractAccountDigits } from '@/core/providers/account-number';
 import { encryptSecret, decryptSecret, isEncryptedSecret } from '@/core/security/secret-box';
 import {
@@ -614,4 +615,18 @@ test('SPEC-0010: movementGroupWhere agrupa por grupo, venta o movimiento', () =>
   assert.deepEqual(movementGroupWhere({ id: 3, groupId: null, reference: 'SALE:9', saleId: 9 }), { reference: 'SALE:9' });
   assert.deepEqual(movementGroupWhere({ id: 3, groupId: null, reference: null, saleId: 9 }), { saleId: 9 });
   assert.deepEqual(movementGroupWhere({ id: 3, groupId: null, reference: 'BULK_ADJUST:MANUAL', saleId: null }), { id: 3 });
+});
+
+// 19. SPEC-0011: edad relativa corta en lugar de fecha/hora larga
+test('SPEC-0011: formatRelativeAge devuelve (hoy), (1 día) o (N días)', () => {
+  const now = new Date('2026-12-30T12:00:00.000Z').getTime();
+  const hoursAgo = (h) => new Date(now - h * 3600000).toISOString();
+  assert.equal(formatRelativeAge(hoursAgo(2), now), '(hoy)');
+  assert.equal(formatRelativeAge(hoursAgo(23), now), '(hoy)');
+  assert.equal(formatRelativeAge(hoursAgo(25), now), '(1 día)');
+  assert.equal(formatRelativeAge(hoursAgo(47), now), '(1 día)');
+  assert.equal(formatRelativeAge(hoursAgo(10 * 24 + 1), now), '(10 días)');
+  assert.equal(formatRelativeAge(null, now), '—');
+  assert.equal(formatRelativeAge('no-fecha', now), '—');
+  assert.equal(formatRelativeAge(new Date(now + 3600000).toISOString(), now), '(hoy)');
 });
