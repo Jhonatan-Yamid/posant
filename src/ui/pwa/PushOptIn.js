@@ -79,12 +79,11 @@ export default function PushOptIn() {
         disabled={busy}
         aria-label={enabled ? 'Desactivar notificaciones push' : 'Activar notificaciones push'}
         title={enabled ? 'Notificaciones activas en este dispositivo' : 'Activar notificaciones push'}
-        className={`touch rounded-2xl px-3 border flex items-center gap-1.5 text-xs font-bold ${
+        className={`w-8 h-8 rounded-xl border flex items-center justify-center ${
           enabled ? 'bg-accent text-accentink border-accent' : 'bg-surface border-line text-muted'
         }`}
       >
-        {enabled ? <Bell size={17} /> : <BellOff size={17} />}
-        <span className="hidden md:inline">{enabled ? 'Alertas activas' : 'Activar alertas'}</span>
+        {enabled ? <Bell size={15} /> : <BellOff size={15} />}
       </button>
       {message && (
         <span role="status" className="absolute right-0 top-full mt-1 z-30 pill px-3 py-1.5 text-[11px] whitespace-nowrap shadow-lg">

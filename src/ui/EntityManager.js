@@ -43,17 +43,6 @@ export default function EntityManager({ entity, permissions, optionSets = {}, ex
     .join(',');
 
   useEffect(() => {
-    if (extraPanel?.enabled) {
-      fetch('/api/ingredients?limit=200')
-        .then((r) => r.json())
-        .then((d) =>
-          setExtraOptions((prev) => ({
-            ...prev,
-            ingredientOptions: (d.items ?? []).map((i) => ({ value: i.id, label: `${i.name} (${i.stock} ${i.typeUnity})` })),
-          }))
-        )
-        .catch(() => {});
-    }
     for (const field of dynamicFields.split(',').filter(Boolean)) {
       const endpoint = entity.fieldEndpoints?.[field] ?? DYNAMIC_OPTION_ENDPOINTS[field];
       fetch(`${endpoint}?limit=200`)
@@ -66,7 +55,7 @@ export default function EntityManager({ entity, permissions, optionSets = {}, ex
         )
         .catch(() => {});
     }
-  }, [extraPanel?.enabled, dynamicFields, entity.fieldEndpoints]);
+  }, [dynamicFields, entity.fieldEndpoints]);
 
   const handleSubmit = async (payload, initial) => {
     setSaving(true);

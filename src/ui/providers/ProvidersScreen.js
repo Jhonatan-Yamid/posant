@@ -87,7 +87,7 @@ export default function ProvidersScreen() {
                 <h2 className="font-extrabold">{detail.name}</h2>
                 <p className="text-xs text-muted">{detail.accountNumber} · {detail.phone ?? '—'}</p>
               </div>
-              <button type="button" onClick={() => setDetail(null)} className="touch rounded-xl" aria-label="Cerrar"><X size={20} /></button>
+              <button type="button" onClick={() => setDetail(null)} className="touch rounded-xl flex items-center justify-center shrink-0 hover:bg-surface2" aria-label="Cerrar"><X size={20} /></button>
             </div>
             <div className="p-5 overflow-y-auto space-y-4 flex-1">
               <div className="rounded-2xl bg-accent/30 p-4 flex items-center justify-between">
@@ -109,14 +109,14 @@ export default function ProvidersScreen() {
 
               <form onSubmit={submitMovement} className="rounded-2xl bg-surface2 p-4 space-y-2">
                 <div className="text-xs font-bold">Registrar INVOICE / PAYMENT</div>
-                <div className="flex gap-2">
+                <div className="flex flex-col sm:flex-row gap-2">
                   <select
                     value={movement.type}
                     onChange={(e) => setMovement((m) => ({ ...m, type: e.target.value }))}
-                    className="rounded-xl bg-surface border border-line px-3 py-2 text-xs"
+                    className="w-full sm:w-auto min-w-0 rounded-xl bg-surface border border-line px-3 py-2 text-xs"
                   >
-                    <option value="INVOICE">Factura (aumenta saldo)</option>
-                    <option value="PAYMENT">Pago (reduce saldo)</option>
+                    <option value="INVOICE">Factura</option>
+                    <option value="PAYMENT">Pago</option>
                   </select>
                   <input
                     type="number"
@@ -125,7 +125,7 @@ export default function ProvidersScreen() {
                     value={movement.amount}
                     onChange={(e) => setMovement((m) => ({ ...m, amount: e.target.value }))}
                     placeholder="Monto"
-                    className="flex-1 rounded-xl bg-surface border border-line px-3 py-2 text-xs"
+                    className="flex-1 min-w-0 w-full rounded-xl bg-surface border border-line px-3 py-2 text-xs"
                     required
                   />
                 </div>
@@ -134,9 +134,9 @@ export default function ProvidersScreen() {
                     value={movement.description}
                     onChange={(e) => setMovement((m) => ({ ...m, description: e.target.value }))}
                     placeholder="Descripción / factura"
-                    className="flex-1 rounded-xl bg-surface border border-line px-3 py-2 text-xs"
+                    className="flex-1 min-w-0 rounded-xl bg-surface border border-line px-3 py-2 text-xs"
                   />
-                  <button type="submit" disabled={saving} className="touch px-4 rounded-xl bg-accent text-accentink font-bold flex items-center gap-1 text-xs disabled:opacity-50">
+                  <button type="submit" disabled={saving} className="touch shrink-0 px-4 rounded-xl bg-accent text-accentink font-bold flex items-center gap-1 text-xs disabled:opacity-50">
                     <Plus size={14} /> {saving ? 'Guardando...' : 'Agregar'}
                   </button>
                 </div>

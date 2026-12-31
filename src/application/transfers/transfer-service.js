@@ -10,7 +10,7 @@ export async function getRecentTransfers(tenantId, { limit = 5 } = {}) {
   }
   let messages;
   try {
-    messages = await readRecentTransferEmails(tenant);
+    messages = await readRecentTransferEmails(tenant, { limit });
   } catch {
     throw badRequest('No se pudo leer el correo IMAP; revise las credenciales y la conexión');
   }

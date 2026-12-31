@@ -134,7 +134,7 @@ export default function GenericDataTable({
               <div
                 key={row.id}
                 onClick={() => onRowClick?.(row)}
-                className={`card p-4 flex items-center gap-3 ${onRowClick ? 'cursor-pointer' : ''}`}
+                className={`card p-4 flex items-center gap-3 min-w-0 ${onRowClick ? 'cursor-pointer' : ''}`}
               >
                 <div className="min-w-0 flex-1">
                   <div className="font-bold text-sm truncate">{formatValue(primary, row)}</div>

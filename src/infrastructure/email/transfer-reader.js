@@ -1,5 +1,6 @@
 import { ImapFlow } from 'imapflow';
 import { decryptSecret } from '@/core/security/secret-box';
+import { parseTransferEmail } from '@/core/transfers/transfer-parser';
 
 export const DEFAULT_IMAP_HOST = 'imap.gmail.com';
 export const DEFAULT_IMAP_PORT = 993;
@@ -7,7 +8,8 @@ export const DEFAULT_IMAP_MAILBOX = 'INBOX';
 export const DEFAULT_IMAP_SENDER = 'alertasynotificaciones@ayn.notificacionesbancolombia.com';
 
 const SCAN_WINDOW_DAYS = 120;
-const MAX_CANDIDATES = 50;
+const MAX_CANDIDATES = 24;
+const PARALLEL_BATCH = 6;
 const CONNECT_TIMEOUT_MS = 20000;
 
 export function getImapConfig(tenant) {
@@ -120,13 +122,7 @@ function envelopeFrom(envelope) {
   return addr.name ? `${addr.name} <${addr.address}>` : String(addr.address ?? '');
 }
 
-function byDateDesc(a, b) {
-  const ta = new Date(a.date ?? 0).getTime() || 0;
-  const tb = new Date(b.date ?? 0).getTime() || 0;
-  return tb - ta;
-}
-
-export async function readRecentTransferEmails(tenant) {
+export async function readRecentTransferEmails(tenant, { limit = 5 } = {}) {
   const config = getImapConfig(tenant);
   if (!config) return [];
   const client = new ImapFlow({
@@ -145,38 +141,43 @@ export async function readRecentTransferEmails(tenant) {
     const since = new Date(Date.now() - SCAN_WINDOW_DAYS * 86400000);
     const uids = await client.search({ since }, { uid: true });
     const ordered = [...(uids ?? [])].reverse().slice(0, MAX_CANDIDATES);
-    const messages = [];
-    for (const uid of ordered) {
-      const msg = await client.fetchOne(
-        uid,
-        { uid: true, envelope: true, source: true },
-        { uid: true }
-      );
-      if (!msg?.source) continue;
-      const { text, html } = collectMimeParts(msg.source);
-      messages.push({
-        uid: msg.uid,
-        subject: msg.envelope?.subject ?? '',
-        from: envelopeFrom(msg.envelope),
-        date: msg.envelope?.date ?? null,
-        text: text.join('\n').trim(),
-        html: html.join('\n').trim(),
-      });
+    const domain = String(config.sender ?? '').toLowerCase().split('@')[1]?.trim();
+    const rootDomain = domain ? domain.split('.').slice(-2).join('.') : null;
+    let priorityUids = new Set();
+    if (rootDomain) {
+      try {
+        priorityUids = new Set(await client.search({ since, from: rootDomain }, { uid: true }));
+      } catch {
+        priorityUids = new Set();
+      }
     }
-    messages.sort(byDateDesc);
-    // El remitente configurado prioriza por dominio sin excluir otros bancos (Nequi/Super).
-    if (config.sender) {
-      const domain = String(config.sender).toLowerCase().split('@')[1]?.trim();
-      const rootDomain = domain ? domain.split('.').slice(-2).join('.') : null;
-      const matchesHint = (from) => {
-        const s = String(from ?? '').toLowerCase();
-        return s.includes(String(config.sender).toLowerCase()) || Boolean(rootDomain && s.includes(rootDomain));
-      };
-      messages.sort((a, b) => {
-        const pa = matchesHint(a.from) ? 0 : 1;
-        const pb = matchesHint(b.from) ? 0 : 1;
-        return pa - pb || byDateDesc(a, b);
-      });
+    const scanOrder = [
+      ...ordered.filter((uid) => priorityUids.has(uid)),
+      ...ordered.filter((uid) => !priorityUids.has(uid)),
+    ];
+    const messages = [];
+    const seenUids = new Set();
+    // Lotes paralelos con corte temprano al completar `limit` transferencias válidas.
+    for (let i = 0; i < scanOrder.length; i += PARALLEL_BATCH) {
+      const batch = await Promise.all(
+        scanOrder.slice(i, i + PARALLEL_BATCH).map((uid) =>
+          client.fetchOne(uid, { uid: true, envelope: true, source: true }, { uid: true }).catch(() => null)
+        )
+      );
+      for (const msg of batch) {
+        if (!msg?.source || seenUids.has(msg.uid)) continue;
+        seenUids.add(msg.uid);
+        const { text, html } = collectMimeParts(msg.source);
+        messages.push({
+          uid: msg.uid,
+          subject: msg.envelope?.subject ?? '',
+          from: envelopeFrom(msg.envelope),
+          date: msg.envelope?.date ?? null,
+          text: text.join('\n').trim(),
+          html: html.join('\n').trim(),
+        });
+      }
+      if (messages.filter((m) => parseTransferEmail(m)).length >= limit) break;
     }
     return messages;
   } finally {

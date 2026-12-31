@@ -178,7 +178,7 @@ export default function SaleCheckoutModal({
           <h2 className="font-extrabold flex items-center gap-2">
             <Wallet size={18} /> Venta #{detail.id} · {STATUS[detail.status]}
           </h2>
-          <button type="button" onClick={onClose} className="touch rounded-xl" aria-label="Cerrar">
+          <button type="button" onClick={onClose} className="touch rounded-xl flex items-center justify-center shrink-0 hover:bg-surface2" aria-label="Cerrar">
             <X size={20} />
           </button>
         </div>

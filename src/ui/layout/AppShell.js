@@ -108,27 +108,23 @@ export default function AppShell({ user, tenant, children }) {
         </aside>
 
         <div className="flex-1 md:pl-64 flex flex-col min-w-0">
-          <header className="sticky top-0 z-10 bg-bg/90 backdrop-blur border-b border-line px-4 md:px-6 py-3 flex items-center justify-between gap-3">
+          <header className="sticky top-0 z-10 bg-bg/90 backdrop-blur border-b border-line px-3 md:px-6 py-1.5 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
-              <div className="w-9 h-9 rounded-2xl bg-accent text-accentink flex md:hidden items-center justify-center font-black">
+              <div className="w-7 h-7 rounded-xl bg-accent text-accentink flex md:hidden items-center justify-center font-black text-sm shrink-0">
                 P
               </div>
-              <div className="min-w-0">
-                <div className="font-bold text-sm truncate">{tenant?.name ?? 'POSANT'}</div>
-                <div className="text-[11px] text-muted truncate">
-                  {user.tenantName} · {role} · Stock: {tenant?.stockZeroPolicy ?? 'BLOCK'}
-                </div>
-              </div>
+              <div className="font-extrabold text-[13px] tracking-tight truncate">{tenant?.name ?? 'POSANT'}</div>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5">
               <PushOptIn />
               <button
                 type="button"
                 onClick={() => signOut({ callbackUrl: '/login' })}
-                className="touch md:hidden rounded-2xl px-3 bg-surface border border-line text-muted"
+                className="w-8 h-8 rounded-xl flex items-center justify-center text-muted hover:bg-surface2"
                 title="Salir"
+                aria-label="Salir"
               >
-                <LogOut size={18} />
+                <LogOut size={15} />
               </button>
             </div>
           </header>

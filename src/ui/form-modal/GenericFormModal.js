@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { X, Plus, Trash2, Search } from 'lucide-react';
+import IngredientSearchSelect from '@/ui/form-modal/IngredientSearchSelect';
 
 function SearchableSelect({ field, value, onChange, options }) {
   const [query, setQuery] = useState('');
@@ -149,10 +150,15 @@ export default function GenericFormModal({
 }) {
   const [error, setError] = useState('');
   const [recipe, setRecipe] = useState(
-    () => initial?.ingredients?.map((pi) => ({ ingredientId: pi.ingredientId, quantity: pi.quantity })) ?? []
+    () => initial?.ingredients?.map((pi) => ({
+      ingredientId: pi.ingredientId,
+      quantity: pi.quantity,
+      label: pi.ingredient ? `${pi.ingredient.name} (${pi.ingredient.stock} ${pi.ingredient.typeUnity})` : '',
+    })) ?? []
   );
   const schema = extraPanel?.schema ?? entity.schema;
-  const hideStock = Boolean(extraPanel?.enabled && recipe.length > 0);
+  const selectedRecipe = recipe.filter((r) => r.ingredientId);
+  const hideStock = Boolean(extraPanel?.enabled && selectedRecipe.length > 0);
 
   const defaults = {};
   for (const f of entity.fields ?? []) {
@@ -173,7 +179,7 @@ export default function GenericFormModal({
     setError('');
     try {
       const payload = { ...values };
-      if (extraPanel?.enabled) payload.ingredients = recipe;
+      if (extraPanel?.enabled) payload.ingredients = selectedRecipe.map(({ ingredientId, quantity }) => ({ ingredientId, quantity }));
       if (hideStock) {
         payload.stock = 0;
         payload.minStock = 0;
@@ -192,7 +198,7 @@ export default function GenericFormModal({
           <h2 className="font-extrabold text-lg">
             {initial ? `Editar ${entity.singular}` : `Nuevo ${entity.singular}`}
           </h2>
-          <button type="button" onClick={onClose} className="touch rounded-xl hover:bg-surface2" aria-label="Cerrar">
+          <button type="button" onClick={onClose} className="touch rounded-xl flex items-center justify-center shrink-0 hover:bg-surface2" aria-label="Cerrar">
             <X size={20} />
           </button>
         </div>
@@ -220,12 +226,7 @@ export default function GenericFormModal({
                   <button
                     type="button"
                     className="touch px-3 rounded-xl bg-accent text-accentink text-xs font-bold flex items-center gap-1"
-                    onClick={() =>
-                      setRecipe((r) => [
-                        ...r,
-                        { ingredientId: options.ingredientOptions?.[0]?.value ?? 0, quantity: 1 },
-                      ])
-                    }
+                    onClick={() => setRecipe((r) => [...r, { ingredientId: null, label: '', quantity: 1 }])}
                   >
                     <Plus size={14} /> Agregar
                   </button>
@@ -238,17 +239,14 @@ export default function GenericFormModal({
                 {recipe.length === 0 && <p className="text-xs text-muted">Sin receta: se descontará stock directo del producto.</p>}
                 {recipe.map((row, idx) => (
                   <div key={idx} className="flex items-center gap-2">
-                    <select
+                    <IngredientSearchSelect
                       value={row.ingredientId}
-                      onChange={(e) =>
-                        setRecipe((r) => r.map((x, i) => (i === idx ? { ...x, ingredientId: Number(e.target.value) } : x)))
+                      label={row.label ?? ''}
+                      endpoint="/api/ingredients/search"
+                      onChange={(ingredientId, label) =>
+                        setRecipe((r) => r.map((x, i) => (i === idx ? { ...x, ingredientId, label } : x)))
                       }
-                      className="flex-1 rounded-xl bg-surface border border-line px-3 py-2 text-xs"
-                    >
-                      {(options.ingredientOptions ?? []).map((o) => (
-                        <option key={o.value} value={o.value}>{o.label}</option>
-                      ))}
-                    </select>
+                    />
                     <input
                       type="number"
                       step="0.01"
@@ -257,12 +255,12 @@ export default function GenericFormModal({
                       onChange={(e) =>
                         setRecipe((r) => r.map((x, i) => (i === idx ? { ...x, quantity: Number(e.target.value) } : x)))
                       }
-                      className="w-20 rounded-xl bg-surface border border-line px-2 py-2 text-xs"
+                      className="w-20 shrink-0 rounded-xl bg-surface border border-line px-2 py-2 text-xs"
                     />
                     <button
                       type="button"
                       onClick={() => setRecipe((r) => r.filter((_, i) => i !== idx))}
-                      className="touch rounded-xl text-danger"
+                      className="touch rounded-xl text-danger shrink-0"
                       aria-label="Quitar ingrediente"
                     >
                       <Trash2 size={15} />

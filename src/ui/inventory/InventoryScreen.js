@@ -358,7 +358,7 @@ export default function InventoryScreen() {
                   </p>
                 )}
               </div>
-              <button type="button" onClick={() => setDetail(null)} className="touch rounded-xl" aria-label="Cerrar"><X size={20} /></button>
+              <button type="button" onClick={() => setDetail(null)} className="touch rounded-xl flex items-center justify-center shrink-0 hover:bg-surface2" aria-label="Cerrar"><X size={20} /></button>
             </div>
             <div className="p-5 overflow-y-auto space-y-2 flex-1">
               {detailLoading && <p className="text-sm text-muted text-center">Cargando...</p>}

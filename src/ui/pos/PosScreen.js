@@ -545,17 +545,17 @@ export default function PosScreen() {
     }
   };
 
-  // Apertura obligatoria a pantalla completa antes de cualquier venta/comanda.
+  // Apertura obligatoria acotada a la pantalla de creación de ventas; el menú y el resto de la app siguen disponibles.
   if (cashSession === undefined) {
     return (
-      <div className="fixed inset-0 z-50 bg-bg flex items-center justify-center p-5">
+      <div className="min-h-[50dvh] flex items-center justify-center p-4">
         <p className="text-sm text-muted">Verificando caja...</p>
       </div>
     );
   }
   if (!cashSession) {
     return (
-      <div className="fixed inset-0 z-50 bg-bg overflow-y-auto flex items-center justify-center p-5">
+      <div className="min-h-[calc(100dvh-9rem)] flex items-center justify-center p-1">
         <form onSubmit={openCash} className="card w-full max-w-sm p-6 space-y-5">
           <div className="w-12 h-12 rounded-2xl bg-accent text-accentink flex items-center justify-center">
             <Wallet size={24} />
@@ -612,7 +612,7 @@ export default function PosScreen() {
         >
           {notice.type !== 'ok' && <AlertTriangle size={17} className="shrink-0 mt-0.5" />}
           <span className="flex-1">{notice.text}</span>
-          <button type="button" onClick={() => setNotice(null)} aria-label="Cerrar"><X size={16} /></button>
+          <button type="button" onClick={() => setNotice(null)} aria-label="Cerrar" className="rounded-lg flex items-center justify-center shrink-0 hover:bg-surface2"><X size={16} /></button>
         </div>
       )}
 

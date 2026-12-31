@@ -181,7 +181,7 @@ export default function AlertsScreen() {
       {error && modalOpen && (
         <div className="fixed bottom-4 inset-x-4 z-[60] rounded-2xl bg-danger text-white px-4 py-2 text-xs flex justify-between">
           <span>{error}</span>
-          <button type="button" onClick={() => setError('')} aria-label="Cerrar"><X size={14} /></button>
+          <button type="button" onClick={() => setError('')} aria-label="Cerrar" className="rounded-lg flex items-center justify-center shrink-0 hover:bg-surface2"><X size={14} /></button>
         </div>
       )}
     </div>

@@ -76,28 +76,29 @@ export default function SalesScreen() {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h1 className="text-2xl font-extrabold tracking-tight">Ventas del día</h1>
-        <div className="flex flex-wrap items-center gap-2">
-          {can(role, 'sales:read') && (
-            <button
-              type="button"
-              onClick={checkTransfers}
-              className="touch px-4 rounded-2xl bg-surface border border-line text-xs font-extrabold flex items-center gap-1.5"
-            >
-              <MailCheck size={16} /> Verificar transferencias
-            </button>
-          )}
-          <div className="flex flex-col items-end gap-1">
+      <div className="space-y-1.5">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+          <h1 className="text-2xl font-extrabold tracking-tight">Ventas del día</h1>
+          <div className="flex flex-wrap items-center gap-2">
+            {can(role, 'sales:read') && (
+              <button
+                type="button"
+                onClick={checkTransfers}
+                className="touch px-4 rounded-2xl bg-surface border border-line text-xs font-extrabold flex items-center gap-1.5"
+              >
+                <MailCheck size={16} /> Verificar transferencias
+              </button>
+            )}
             <input
               type="date"
               value={date}
               onChange={(e) => setDate(e.target.value)}
+              title="Día operativo 05:00–05:00"
               className="pill touch px-4 text-sm"
             />
-            <span className="text-[10px] text-muted">Día operativo 05:00–05:00</span>
           </div>
         </div>
+        <p className="text-[10px] text-muted">Día operativo 05:00–05:00</p>
       </div>
 
       {notice && <div className="rounded-2xl bg-accent/30 border border-line px-4 py-2 text-xs font-medium">{notice}</div>}
@@ -197,7 +198,7 @@ export default function SalesScreen() {
               <button
                 type="button"
                 onClick={() => setTransfersOpen(false)}
-                className="touch rounded-xl"
+                className="touch rounded-xl flex items-center justify-center shrink-0 hover:bg-surface2"
                 aria-label="Cerrar"
               ><X size={20} /></button>
             </div>
