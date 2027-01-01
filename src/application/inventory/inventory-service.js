@@ -114,8 +114,32 @@ export async function getInventoryOverview(ctx, { q = '', lowOnly = false } = {}
     const group = groups.get(row.categoryId) ?? uncategorized;
     group.items.push(row);
   }
-  const groupedCategories = [...groups.values(), uncategorized].filter((g) => g.items.length > 0);
-  return { categories: groupedCategories, items: filtered };
+  let groupedCategories = [...groups.values(), uncategorized].filter((g) => g.items.length > 0);
+  const orders = ctx.userId ? await prisma.inventoryDisplayOrder.findMany({ where: { tenantId: ctx.tenantId, userId: ctx.userId }, select: { targetType: true, targetId: true, position: true } }) : [];
+  const byName = (a, b) => a.name.localeCompare(b.name, 'es', { sensitivity: 'base' });
+  const applyOrder = (list, type, keyFn) => {
+    const pos = new Map(orders.filter((o) => o.targetType === type).map((o) => [String(o.targetId), o.position]));
+    return [...list].sort((a, b) => {
+      const ka = keyFn(a); const kb = keyFn(b);
+      const pa = pos.has(ka); const pb = pos.has(kb);
+      if (pa && pb) return pos.get(ka) - pos.get(kb) || byName(a, b);
+      if (pa) return -1; if (pb) return 1; return byName(a, b);
+    });
+  };
+  groupedCategories = applyOrder(groupedCategories, 'CATEGORY', (g) => String(g.id ?? 0)).map((g) => {
+    // items can be PRODUCT or INGREDIENT mixed; order each by its own type key
+    const pos = new Map(orders.filter((o) => o.targetType === 'PRODUCT' || o.targetType === 'INGREDIENT').map((o) => [`${o.targetType}:${o.targetId}`, o.position]));
+    const items = [...g.items].sort((a, b) => {
+      const ka = `${a.targetType}:${a.id}`; const kb = `${b.targetType}:${b.id}`;
+      const pa = pos.has(ka); const pb = pos.has(kb);
+      if (pa && pb) return pos.get(ka) - pos.get(kb) || byName(a, b);
+      if (pa) return -1; if (pb) return 1; return byName(a, b);
+    });
+    return { ...g, items };
+  });
+  const hasUncatOrder = orders.some((o) => o.targetType === 'CATEGORY' && Number(o.targetId) === 0);
+  if (!hasUncatOrder) groupedCategories.sort((a, b) => ((a.id == null) - (b.id == null)) || 0);
+  return { categories: groupedCategories, items: filtered, hasCustomOrder: orders.length > 0 };
 }
 
 export async function adjustInventory(ctx, raw) {

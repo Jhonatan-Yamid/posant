@@ -7,7 +7,7 @@ export const TENANT_SCOPED_MODELS = new Set([
   'Branch', 'User', 'Category', 'Game', 'Provider', 'ProviderProduct', 'ProviderMovement',
   'Ingredient', 'Product', 'ProductIngredient', 'PriceDraftBatch', 'ProductPriceDraft',
   'PriceHistory', 'InventoryMovement', 'CashRegisterSession', 'Sale', 'SalePayment',
-  'SaleProduct', 'SaleProductAddition', 'Alert', 'Subscription',
+  'SaleProduct', 'SaleProductAddition', 'Alert', 'Subscription', 'InventoryDisplayOrder',
 ]);
 
 export const BRANCH_SCOPED_MODELS = new Set(['InventoryMovement', 'CashRegisterSession', 'Sale']);

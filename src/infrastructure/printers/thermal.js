@@ -35,6 +35,9 @@ export function formatTicket({ sale, products, branch, tenant }) {
   }
   lines.push(`Subtotal: $${Number(sale.subtotal).toFixed(0)}`);
   lines.push(`Total: $${Number(sale.totalAmount).toFixed(0)}`);
+  if (sale.orderType === 'DELIVERY' && Number(sale.deliveryFee) > 0) {
+    lines.push(`Domicilio (no incluido): $${Number(sale.deliveryFee).toFixed(0)}`);
+  }
   lines.push(`Pago: ${sale.paymentType}`);
   if (sale.paymentType === 'CASH' && sale.cashReceived != null) {
     lines.push(`Recibido: $${Number(sale.cashReceived).toFixed(0)}`);

@@ -16,6 +16,7 @@ const settingsSchema = z.object({
   primaryColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
   logoUrl: z.string().max(500).nullable().optional(),
   taxPercentage: z.number().min(0).max(100).optional(),
+  staffDiscountPercent: z.number().min(0).max(100).optional(),
   stockZeroPolicy: z.enum(['BLOCK', 'CLAMP_ZERO']).optional(),
   capabilities: z.record(z.string(), z.union([z.boolean(), z.string()])).nullable().optional(),
   cloudinaryCloudName: z.string().trim().max(100).nullable().optional(),

@@ -213,6 +213,13 @@ export default function SaleCheckoutModal({
                 <div className="font-bold">{detail.deliveryAddress}</div>
               </div>
             )}
+            {detail.orderType === 'DELIVERY' && Number(detail.deliveryFee) > 0 && (
+              <div>
+                <div className="text-muted">Domicilio (informativo)</div>
+                <div className="font-bold">{money(detail.deliveryFee)}</div>
+                <div className="text-[11px] text-muted">No se suma al total</div>
+              </div>
+            )}
             {detail.generalObservation && (
               <div className="col-span-2">
                 <div className="text-muted">Observaciones generales</div>

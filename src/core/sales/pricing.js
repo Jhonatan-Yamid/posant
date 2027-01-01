@@ -19,6 +19,26 @@ export function calculateSaleTotals(items, { discountPercent = 0, taxPercentage 
   };
 }
 
+/**
+ * Staff/employee sale discount: applies ONLY to base product price of non-exempt items.
+ * Additions are never discounted. Returns the discounted total (debt to payroll).
+ */
+export function calculateStaffSaleTotals(items, { discountPercent = 0, channel = 'POS' } = {}) {
+  let subtotal = 0;
+  let discountBase = 0;
+  for (const item of items) {
+    const unit = channel === 'RAPPI' && item.rappiPrice != null ? item.rappiPrice : item.unitPrice;
+    const qty = Number(item.quantity ?? 0);
+    const additionsTotal = (item.additions ?? []).reduce((sum, a) => sum + Number(a.price ?? 0), 0);
+    subtotal += (Number(unit) + additionsTotal) * qty;
+    if (!item.isStaffDiscountExempt) discountBase += Number(unit) * qty;
+  }
+  subtotal = roundMoney(subtotal);
+  const discountAmount = roundMoney((discountBase * Number(discountPercent ?? 0)) / 100);
+  const totalAmount = roundMoney(Math.max(0, subtotal - discountAmount));
+  return { subtotal, discountBase: roundMoney(discountBase), discountAmount, totalAmount };
+}
+
 export function calculateChange(total, cashReceived, paymentType) {
   if (paymentType !== 'CASH') return 0;
   return roundMoney(Math.max(0, Number(cashReceived ?? 0) - Number(total ?? 0)));

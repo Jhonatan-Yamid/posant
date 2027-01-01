@@ -22,6 +22,7 @@ const commonProductFields = [
   moneyField('minStock', 'Stock mínimo', false),
   { name: 'typeUnity', label: 'Unidad de inventario', type: 'select', default: 'und' },
   { name: 'description', label: 'Descripción', type: 'textarea' },
+  { name: 'preparationRecipe', label: 'Receta / preparación (texto libre)', type: 'textarea' },
   { name: 'isActive', label: 'Activo', type: 'boolean', default: true },
 ];
 
@@ -96,9 +97,14 @@ export const ENTITIES = {
     searchFields: ['name', 'barcode', 'category.name'],
     defaultOrder: { name: 'asc' },
     groupBy: { key: 'category', emptyLabel: 'Sin categoría' },
+    showRecipe: true,
     include: { category: true, ingredients: { include: { ingredient: true } } },
     schema: productSchema,
-    serialize: (p) => ({ ...p, category: p.category?.name ?? 'Desconocida' }),
+    serialize: (p) => ({
+      ...p,
+      category: p.category?.name ?? 'Desconocida',
+      ingredients: (p.ingredients ?? []).map((pi) => ({ ...pi, ingredient: pi.ingredient ? { name: pi.ingredient.name, typeUnity: pi.ingredient.typeUnity } : null })),
+    }),
     columns: [
       { key: 'name', label: 'Nombre', primary: true },
       { key: 'category', label: 'Categoría', badge: true },
@@ -258,7 +264,11 @@ export const ENTITIES = {
       read: 'users:read',
       create: 'users:create',
       update: 'users:update',
+      delete: 'users:delete',
     },
+    deleteLabel: 'Desactivar usuario',
+    deleteConfirm: (row) => `¿Desactivar a "${row.username ?? row.id}"? Ya no podrá ingresar al sistema (aunque tenga sesión abierta).`,
+    deleteError: 'No se pudo desactivar el usuario',
     searchFields: ['username', 'email'],
     include: { defaultBranch: { select: { id: true, name: true } } },
     fieldOptions: {
@@ -278,7 +288,7 @@ export const ENTITIES = {
     fields: [
       { name: 'username', label: 'Usuario', type: 'text', required: true },
       { name: 'email', label: 'Correo', type: 'email', required: true },
-      { name: 'password', label: 'Contraseña', type: 'password', required: true },
+      { name: 'password', label: 'Contraseña (dejar en blanco al editar para conservar)', type: 'password', required: true },
       { name: 'role', label: 'Rol', type: 'select', required: true, default: 'WORKER' },
       { name: 'defaultBranchId', label: 'Sucursal por defecto', type: 'select' },
       { name: 'isActive', label: 'Activo', type: 'boolean', default: true },

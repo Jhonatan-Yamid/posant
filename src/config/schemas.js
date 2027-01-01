@@ -20,6 +20,7 @@ export const categorySchema = z.object({
 export const productSchema = z.object({
   name: z.string().min(1).max(160),
   description: z.string().max(2000).nullable().optional(),
+  preparationRecipe: z.string().max(10000).nullable().optional(),
   price: z.number().min(0),
   rappiPrice: z.number().min(0).nullable().optional(),
   stock: z.number().min(0).default(0),
@@ -29,6 +30,7 @@ export const productSchema = z.object({
   categoryId: z.number().int().positive(),
   inventoryCategoryId: z.number().int().positive().nullable().optional(),
   isActive: z.boolean().default(true),
+  isStaffDiscountExempt: z.boolean().default(false),
   ingredients: recipeSchema.optional(),
 });
 

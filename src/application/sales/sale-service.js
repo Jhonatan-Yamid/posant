@@ -2,7 +2,7 @@ import { z } from 'zod';
 import prisma from '@/infrastructure/db/prisma/client';
 import { badRequest, conflict, notFound } from '@/core/errors';
 import { requirePermission } from '@/core/tenancy/context';
-import { calculateChange, calculateSaleTotals, roundMoney, splitPayments } from '@/core/sales/pricing';
+import { calculateChange, calculateSaleTotals, calculateStaffSaleTotals, roundMoney, splitPayments } from '@/core/sales/pricing';
 import { ORDER_TYPES } from '@/core/sales/order-types';
 import { MAX_TABLE_REFERENCE_LENGTH, normalizeTableReference } from '@/core/sales/table-reference';
 import { expectedTotalsFromSales } from '@/core/cash/expected-totals';
@@ -32,6 +32,8 @@ export const saleSchema = z.object({
   table: z.string().max(MAX_TABLE_REFERENCE_LENGTH).optional(),
   orderType: z.enum(ORDER_TYPES).default('DINE_IN'),
   deliveryAddress: z.string().max(300).nullable().optional(),
+  // Informativo: no altera subtotal/total/pagos. Solo aplica a DELIVERY.
+  deliveryFee: z.number().min(0).default(0),
   generalObservation: z.string().max(1000).nullable().optional(),
   discountPercent: z.number().min(0).max(100).default(0),
   channel: z.enum(['POS', 'RAPPI']).default('POS'),
@@ -47,11 +49,13 @@ export const saleSchema = z.object({
     )
     .optional(),
   payNow: z.boolean().default(false),
+  isStaffSale: z.boolean().default(false),
 });
 
 function validateCapabilities(ctx, data) {
   const cap = ctx.capabilities;
   if (data.discountPercent > 0) requirePermission(ctx, 'sales:discount');
+  if (data.isStaffSale && data.payNow) throw badRequest('Una venta «Para mí» no se cobra en caja; se registra como deuda de nómina');
   if (data.gameId && !cap.usesGames) throw badRequest('Juegos de mesa no están habilitados para este negocio');
   if (data.table && !cap.usesTables) throw badRequest('Mesas no están habilitadas para este negocio');
   if (data.orderType === 'DELIVERY' && !cap.usesDeliveryAddress) {
@@ -60,6 +64,10 @@ function validateCapabilities(ctx, data) {
   if (data.orderType === 'DELIVERY' && !data.deliveryAddress) {
     throw badRequest('La dirección de domicilio es obligatoria');
   }
+}
+
+function normalizeDeliveryFee(data) {
+  return data.orderType === 'DELIVERY' ? roundMoney(Number(data.deliveryFee ?? 0)) : 0;
 }
 
 function assertTableReference(ctx, data) {
@@ -129,25 +137,35 @@ export async function createSale(ctx, rawInput) {
   const pipeline = buildSalePipeline(ctx);
   const result = await prisma.$transaction(async (tx) => {
     const items = await loadEnrichedItems(tx, ctx, data.items);
-    const totals = calculateSaleTotals(items, {
-      discountPercent: data.discountPercent,
-      taxPercentage: 0,
-      channel: data.channel,
-    });
-    const session = await activeSession(tx, ctx);
-    if (!session) throw conflict('Debe abrir caja antes de crear ventas');
+    const tenant = await tx.tenant.findUnique({ where: { id: ctx.tenantId } });
+    const staffDiscountPercent = data.isStaffSale ? Number(tenant?.staffDiscountPercent ?? 0) : 0;
+    const totals = data.isStaffSale
+      ? (() => {
+          const staff = calculateStaffSaleTotals(items.map((i) => ({ ...i, isStaffDiscountExempt: i.product.isStaffDiscountExempt })), { discountPercent: staffDiscountPercent, channel: data.channel });
+          return { subtotal: staff.subtotal, totalAmount: staff.totalAmount, staffDiscountAmount: staff.discountAmount };
+        })()
+      : calculateSaleTotals(items, { discountPercent: data.discountPercent, taxPercentage: 0, channel: data.channel });
+    const session = data.isStaffSale ? null : await activeSession(tx, ctx);
+    if (!session && !data.isStaffSale) throw conflict('Debe abrir caja antes de crear ventas');
 
+    const deliveryFee = normalizeDeliveryFee(data);
     const sale = await tx.sale.create({
       data: {
         tenantId: ctx.tenantId,
         branchId: ctx.branchId,
-        cashSessionId: session.id,
+        cashSessionId: session?.id ?? null,
+        isStaffSale: data.isStaffSale,
+        staffUserId: data.isStaffSale ? ctx.userId : null,
+        staffDiscountPercent,
+        staffDiscountAmount: data.isStaffSale ? totals.staffDiscountAmount : 0,
+        staffDebtAmount: data.isStaffSale ? totals.totalAmount : 0,
         userId: ctx.userId,
         gameId: data.gameId ?? null,
         status: data.payNow ? 'PAID' : 'OPEN',
         orderType: data.orderType,
         table,
         deliveryAddress: data.deliveryAddress ?? null,
+        deliveryFee,
         generalObservation: data.generalObservation ?? null,
         discountPercent: data.discountPercent,
         subtotal: totals.subtotal,
@@ -240,6 +258,7 @@ export async function paySale(ctx, saleId, rawInput) {
       where: { id: Number(saleId), tenantId: ctx.tenantId, branchId: ctx.branchId },
     });
     if (!sale) throw notFound('Venta no encontrada');
+    if (sale.isStaffSale) throw conflict('Las ventas «Para mí» se liquidan en Nómina, no se cobran en caja');
     if (sale.status === 'VOIDED') throw conflict('La venta está anulada');
     if (sale.status === 'PAID') throw conflict('La venta ya fue cobrada');
 
@@ -282,6 +301,7 @@ export async function updateSale(ctx, saleId, rawInput) {
       include: { products: { include: { additions: true, product: { include: { ingredients: { include: { ingredient: true } } } } } } },
     });
     if (!sale) throw notFound('Venta no encontrada');
+    if (sale.isStaffSale) throw conflict('No se puede editar una venta «Para mí»; anúle y cree una nueva');
     if (sale.status === 'VOIDED') throw conflict('No se puede editar una venta anulada');
     if (sale.status === 'PAID' && ctx.role !== 'ADMIN') {
       throw conflict('Solo ADMIN puede editar una venta ya cobrada');
@@ -328,11 +348,14 @@ export async function updateSale(ctx, saleId, rawInput) {
 
     const invResult = await pipeline.run('beforeCommit', { tx, sale, products: items });
 
+    const nextOrderType = data.orderType ?? sale.orderType;
+    const deliveryFee = normalizeDeliveryFee({ orderType: nextOrderType, deliveryFee: data.deliveryFee ?? sale.deliveryFee });
     let updateData = {
       gameId: data.gameId !== undefined ? data.gameId : sale.gameId,
       table,
-      orderType: data.orderType ?? sale.orderType,
+      orderType: nextOrderType,
       deliveryAddress: data.deliveryAddress !== undefined ? data.deliveryAddress : sale.deliveryAddress,
+      deliveryFee,
       generalObservation: data.generalObservation !== undefined ? data.generalObservation : sale.generalObservation,
       discountPercent: data.discountPercent ?? sale.discountPercent,
       subtotal: totals.subtotal,
@@ -436,7 +459,7 @@ export async function voidSale(ctx, saleId, rawReason) {
 
 export async function listSales(ctx, { date, from, to, status, page = 1, limit = 50 } = {}) {
   requirePermission(ctx, 'sales:read');
-  const where = { tenantId: ctx.tenantId, branchId: ctx.branchId };
+  const where = { tenantId: ctx.tenantId, branchId: ctx.branchId, isStaffSale: false };
   if (status) where.status = status;
   if (date) {
     if (!isDateKey(String(date))) throw badRequest('Fecha inválida; use el formato YYYY-MM-DD');
@@ -477,6 +500,7 @@ export async function getDailySalesTotals(ctx, { date, now = new Date() } = {}) 
     tenantId: ctx.tenantId,
     branchId: ctx.branchId,
     status: 'PAID',
+    isStaffSale: false,
     createdAt: { gte: start, lt: endExclusive },
   };
   const [sales, count] = await Promise.all([

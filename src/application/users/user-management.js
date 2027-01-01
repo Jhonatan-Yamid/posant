@@ -111,3 +111,17 @@ export async function updateUser(ctx, id, body) {
     throw error;
   }
 }
+
+export async function deactivateUser(ctx, id) {
+  const targetId = Number(id);
+  if (targetId === Number(ctx.userId)) throw badRequest('No puedes desactivar tu propio usuario');
+  const existing = await prisma.user.findFirst({
+    where: { id: targetId, tenantId: ctx.tenantId },
+    select: { id: true, role: true, isActive: true },
+  });
+  if (!existing) throw notFound('Usuario no encontrado');
+  if (!existing.isActive) return true;
+  await assertTenantAdminRemains(ctx, existing, { role: existing.role, isActive: false });
+  await prisma.user.update({ where: { id: existing.id, tenantId: ctx.tenantId }, data: { isActive: false } });
+  return true;
+}

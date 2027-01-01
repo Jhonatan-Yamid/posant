@@ -95,6 +95,7 @@ model Tenant {
   imapPort            Int?
   imapMailbox         String?
   imapSender          String?
+  staffDiscountPercent Float          @default(0)
   createdById         Int?
   createdAt           DateTime        @default(now())
   updatedAt           DateTime        @updatedAt
@@ -120,6 +121,7 @@ model Tenant {
   priceDraftBatches  PriceDraftBatch[]
   priceDrafts        ProductPriceDraft[]
   priceHistories     PriceHistory[]
+  inventoryDisplayOrders InventoryDisplayOrder[]
 }
 
 model Branch {
@@ -162,6 +164,9 @@ model User {
   closedSessions  CashRegisterSession[] @relation("ClosedByUser")
   voidedSales     Sale[]                @relation("VoidedByUser")
   movements       InventoryMovement[]
+  inventoryDisplayOrders InventoryDisplayOrder[]
+  staffDebts      Sale[]                @relation("StaffDebtUser")
+  staffDebtPayments Sale[]              @relation("StaffDebtPaidBy")
 
   @@unique([tenantId, email])
   @@unique([tenantId, username])
@@ -279,6 +284,7 @@ model Product {
   tenantId           Int
   name               String
   description        String?  @db.Text
+  preparationRecipe  String?  @db.Text
   price              Float
   rappiPrice         Float?
   stock              Float    @default(0)
@@ -288,6 +294,7 @@ model Product {
   categoryId         Int
   inventoryCategoryId Int?
   isActive           Boolean  @default(true)
+  isStaffDiscountExempt Boolean @default(false)
   createdAt          DateTime @default(now())
   updatedAt          DateTime @updatedAt
 
@@ -441,6 +448,7 @@ model Sale {
   orderType          OrderType     @default(DINE_IN)
   table              String        @default("")
   deliveryAddress    String?
+  deliveryFee        Float         @default(0)
   generalObservation String?
   subtotal           Float         @default(0)
   discountPercent    Float         @default(0)
@@ -452,6 +460,13 @@ model Sale {
   voidedAt           DateTime?
   voidedById         Int?
   voidReason         String?
+  isStaffSale          Boolean      @default(false)
+  staffUserId          Int?
+  staffDiscountPercent Float        @default(0)
+  staffDiscountAmount  Float        @default(0)
+  staffDebtAmount      Float        @default(0)
+  staffDebtPaidAt      DateTime?
+  staffDebtPaidById    Int?
   createdAt          DateTime      @default(now())
   updatedAt          DateTime      @updatedAt
 
@@ -460,6 +475,8 @@ model Sale {
   cashSession CashRegisterSession? @relation(fields: [cashSessionId], references: [id])
   user        User?                @relation(fields: [userId], references: [id])
   voidedBy    User?                @relation("VoidedByUser", fields: [voidedById], references: [id])
+  staffUser   User?                @relation("StaffDebtUser", fields: [staffUserId], references: [id])
+  staffDebtPaidBy User?            @relation("StaffDebtPaidBy", fields: [staffDebtPaidById], references: [id])
   game        Game?                @relation(fields: [gameId], references: [id])
   products    SaleProduct[]
   payments    SalePayment[]
@@ -546,4 +563,21 @@ model Subscription {
 
   @@unique([tenantId, endpoint])
   @@index([tenantId])
+}
+
+model InventoryDisplayOrder {
+  id         Int      @id @default(autoincrement())
+  tenantId   Int
+  userId     Int
+  targetType String   @db.VarChar(20)
+  targetId   Int
+  position   Int
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, userId, targetType, targetId])
+  @@index([tenantId, userId])
 }

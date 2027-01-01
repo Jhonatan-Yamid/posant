@@ -20,3 +20,9 @@
 | 2026-12-30 | [SPEC-0014](specs/SPEC-0014-verificacion-de-transferencias-por-imap.md) | «Verificar transferencias» desde el correo por IMAP por tenant, cifrado en Configuración y modal en Ventas del día | IMPLEMENTED | §5, §6 |
 | 2026-12-30 | [SPEC-0015](specs/SPEC-0015-ajustes-visuales-y-rendimiento.md) | Header limpio y compacto, bloqueo de caja solo en `/pos`, búsqueda de ingredientes en servidor, IMAP más rápido y correcciones de alineación | IMPLEMENTED | §5, §6 |
 | 2026-12-30 | [SPEC-0016](specs/SPEC-0016-listado-por-categorias-productos-ingredientes.md) | Listado seccionado por categorías (acordeón colapsable, búsqueda autoexpandible y carga completa `limit=200`) en Productos e Ingredientes vía `groupBy` declarativo | IMPLEMENTED | §3, §5, §6 |
+| 2026-12-31 | [SPEC-0017](specs/SPEC-0017-valor-domicilio-informativo.md) | Valor de domicilio informativo en DELIVERY (visible en POS/modal/ticket/WhatsApp, sin afectar total ni cobro) | IMPLEMENTED | §2, §5, §6 |
+| 2026-12-31 | [SPEC-0018](specs/SPEC-0018-seguridad-sesion-y-baja-usuarios.md) | Baja lógica de usuarios y revalidación de sesión activa contra BD (invalida cookies vigentes) | IMPLEMENTED | §2, §3, §4, §5, §6 |
+| 2026-12-31 | [SPEC-0019](specs/SPEC-0019-error-visible-en-pos.md) | Error de guardado en POS visible (sticky + scrollIntoView + alerta) | IMPLEMENTED | §5, §6 |
+| 2026-12-31 | [SPEC-0020](specs/SPEC-0020-receta-abierta-en-productos.md) | Receta/preparación abierta en productos y vista modal desde el listado | IMPLEMENTED | §2, §3, §5, §6 |
+| 2026-12-31 | [SPEC-0021](specs/SPEC-0021-orden-inventario-por-usuario.md) | Orden personal de inventario guardado por usuario (categorías e ítems, ▲/▼, restablecer) | IMPLEMENTED | §2, §4, §5, §6 |
+| 2026-12-31 | [SPEC-0022](specs/SPEC-0022-consumo-personal-y-nomina.md) | Consumo personal «Para mí» con descuento configurable, productos exentos, deuda/facturas y liquidación de nómina | IMPLEMENTED | §2, §4, §5, §6 |

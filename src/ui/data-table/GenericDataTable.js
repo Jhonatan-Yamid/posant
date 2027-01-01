@@ -1,7 +1,7 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { ChevronDown, ChevronLeft, ChevronRight, Pencil, Trash2, Search, Plus, Clipboard } from 'lucide-react';
+import { BookOpen, ChevronDown, ChevronLeft, ChevronRight, Pencil, Trash2, Search, Plus, Clipboard, X } from 'lucide-react';
 import { extractAccountDigits } from '@/core/providers/account-number';
 import { groupItemsByCategory } from '@/core/catalog/group-by-category';
 
@@ -37,6 +37,7 @@ export default function GenericDataTable({
   onRowClick,
 }) {
   const [copyNotice, setCopyNotice] = useState('');
+  const [recipeRow, setRecipeRow] = useState(null);
   const [openGroups, setOpenGroups] = useState(() => new Set());
   const pageCount = Math.max(1, Math.ceil(total / limit));
   const columns = entity.columns ?? [];
@@ -104,13 +105,18 @@ export default function GenericDataTable({
                 <Clipboard size={17} />
               </button>
             )}
+            {entity.showRecipe && (
+              <button type="button" onClick={(e) => { e.stopPropagation(); setRecipeRow(row); }} className="touch rounded-xl hover:bg-surface2" aria-label="Ver receta" title="Ver receta">
+                <BookOpen size={17} />
+              </button>
+            )}
             {canEdit && onEdit && (
               <button type="button" onClick={(e) => { e.stopPropagation(); onEdit(row); }} className="touch rounded-xl hover:bg-surface2" aria-label="Editar">
                 <Pencil size={17} />
               </button>
             )}
             {canDelete && onDelete && (
-              <button type="button" onClick={(e) => { e.stopPropagation(); onDelete(row); }} className="touch rounded-xl hover:bg-surface2 text-danger" aria-label="Eliminar">
+              <button type="button" onClick={(e) => { e.stopPropagation(); onDelete(row); }} className="touch rounded-xl hover:bg-surface2 text-danger" aria-label={entity.deleteLabel ?? 'Eliminar'} title={entity.deleteLabel ?? 'Eliminar'}>
                 <Trash2 size={17} />
               </button>
             )}
@@ -157,13 +163,18 @@ export default function GenericDataTable({
                       <Clipboard size={16} />
                     </button>
                   )}
+                  {entity.showRecipe && (
+                    <button type="button" onClick={(e) => { e.stopPropagation(); setRecipeRow(row); }} className="touch rounded-xl px-2 hover:bg-surface2" aria-label="Ver receta" title="Ver receta">
+                      <BookOpen size={16} />
+                    </button>
+                  )}
                   {canEdit && onEdit && (
                     <button type="button" onClick={(e) => { e.stopPropagation(); onEdit(row); }} className="touch rounded-xl px-2 hover:bg-surface2" aria-label="Editar">
                       <Pencil size={16} />
                     </button>
                   )}
                   {canDelete && onDelete && (
-                    <button type="button" onClick={(e) => { e.stopPropagation(); onDelete(row); }} className="touch rounded-xl px-2 text-danger hover:bg-surface2" aria-label="Eliminar">
+                    <button type="button" onClick={(e) => { e.stopPropagation(); onDelete(row); }} className="touch rounded-xl px-2 text-danger hover:bg-surface2" aria-label={entity.deleteLabel ?? 'Eliminar'} title={entity.deleteLabel ?? 'Eliminar'}>
                       <Trash2 size={16} />
                     </button>
                   )}
@@ -327,6 +338,43 @@ export default function GenericDataTable({
             </button>
           </div>
         </>
+      )}
+
+      {recipeRow && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" onClick={() => setRecipeRow(null)}>
+          <div className="card w-full max-w-lg max-h-[85dvh] overflow-y-auto p-5 space-y-4" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="text-xl font-extrabold">Receta: {recipeRow.name}</h2>
+                <p className="text-xs text-muted">{recipeRow.category ?? ''}</p>
+              </div>
+              <button type="button" onClick={() => setRecipeRow(null)} aria-label="Cerrar" className="touch rounded-xl flex items-center justify-center shrink-0 hover:bg-surface2">
+                <X size={20} />
+              </button>
+            </div>
+            <div>
+              <div className="text-xs font-bold text-muted mb-1">Preparación</div>
+              <div className="text-sm whitespace-pre-wrap bg-surface2 rounded-2xl p-4">
+                {recipeRow.preparationRecipe || 'Sin receta escrita.'}
+              </div>
+            </div>
+            <div>
+              <div className="text-xs font-bold text-muted mb-1">Ingredientes de la receta estructurada</div>
+              {recipeRow.ingredients?.length ? (
+                <ul className="text-sm space-y-1">
+                  {recipeRow.ingredients.map((pi) => (
+                    <li key={pi.id} className="flex justify-between gap-2 bg-surface2 rounded-xl px-3 py-2">
+                      <span>{pi.ingredient?.name ?? `Ingrediente #${pi.ingredientId}`}</span>
+                      <b>{pi.quantity} {pi.ingredient?.typeUnity ?? ''}</b>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-xs text-muted">Sin ingredientes estructurados: se descuenta stock directo del producto.</p>
+              )}
+            </div>
+          </div>
+        </div>
       )}
     </section>
   );

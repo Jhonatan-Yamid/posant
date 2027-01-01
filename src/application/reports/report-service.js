@@ -201,6 +201,7 @@ export async function getSalesReport(ctx, params = {}) {
     tenantId: ctx.tenantId,
     branchId: ctx.branchId,
     status: 'PAID',
+    isStaffSale: false,
     createdAt: { gte: start, lt: endExclusive },
   };
 

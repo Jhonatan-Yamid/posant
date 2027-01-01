@@ -1,0 +1,2 @@
+-- AlterTable
+ALTER TABLE Sale ADD COLUMN deliveryFee DOUBLE NOT NULL DEFAULT 0;

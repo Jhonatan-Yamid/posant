@@ -16,7 +16,7 @@ export default async function ProtectedLayout({ children }) {
       select: {
         id: true, name: true, slug: true, type: true, nit: true, address: true, phone: true,
         themeMode: true, primaryColor: true, logoUrl: true, taxPercentage: true,
-        stockZeroPolicy: true, capabilities: true,
+        stockZeroPolicy: true, capabilities: true, staffDiscountPercent: true,
       },
     }),
     prisma.user.findUnique({
@@ -32,7 +32,7 @@ export default async function ProtectedLayout({ children }) {
       value={{
         ...ctx,
         tenant,
-        capabilities: CapabilityRegistry.resolve(tenant),
+        capabilities: { ...CapabilityRegistry.resolve(tenant), staffDiscountPercent: Number(tenant?.staffDiscountPercent ?? 0) },
         user: user ? { ...user, name: user.username } : { id: ctx.userId, role: ctx.role, name: 'Usuario' },
         branches,
         games,

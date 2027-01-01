@@ -68,7 +68,9 @@ export default function PosScreen() {
     table: '',
     orderType: 'DINE_IN',
     deliveryAddress: '',
+    deliveryFee: '',
     generalObservation: '',
+    isStaffSale: false,
   });
   const [saving, setSaving] = useState(false);
   const [editingSaleId, setEditingSaleId] = useState(null);
@@ -103,7 +105,9 @@ export default function PosScreen() {
               table: tableInputValue({ orderType: s.orderType, table: s.table }),
               orderType: s.orderType,
               deliveryAddress: s.deliveryAddress ?? '',
+              deliveryFee: s.deliveryFee ? String(Math.round(Number(s.deliveryFee))) : '',
               generalObservation: s.generalObservation ?? '',
+              isStaffSale: false,
             });
             const units = [];
             for (const sp of s.products) {
@@ -175,6 +179,10 @@ export default function PosScreen() {
 
   const unitCount = items.length;
   const total = items.reduce((s, i) => s + lineTotal(i), 0);
+  const staffDiscountPercent = Number(capabilities?.staffDiscountPercent ?? 0);
+  const staffDiscountBase = items.filter((i) => !i.product?.isStaffDiscountExempt).reduce((s, i) => s + Number(i.unitPrice) * i.quantity, 0);
+  const staffDiscountAmount = Math.round((staffDiscountBase * staffDiscountPercent + Number.EPSILON)) / 100;
+  const staffDebtTotal = Math.max(0, Math.round((total - staffDiscountAmount) * 100) / 100);
   const tablePreview = normalizeTableReference({ orderType: closeForm.orderType, table: closeForm.table }).value;
 
   const pendingQty = () => {
@@ -505,8 +513,10 @@ export default function PosScreen() {
         gameId: capabilities.usesGames && closeForm.gameId ? Number(closeForm.gameId) : null,
         orderType: closeForm.orderType,
         deliveryAddress: closeForm.orderType === 'DELIVERY' ? closeForm.deliveryAddress : null,
+        deliveryFee: closeForm.orderType === 'DELIVERY' ? parseThousands(closeForm.deliveryFee) : 0,
         generalObservation: closeForm.generalObservation || null,
         discountPercent: 0,
+        isStaffSale: closeForm.isStaffSale,
       };
       const res = await fetch(editingSaleId ? `/api/sales/${editingSaleId}` : '/api/sales', {
         method: editingSaleId ? 'PATCH' : 'POST',
@@ -519,7 +529,14 @@ export default function PosScreen() {
         throw new Error(data.error?.message ?? 'No se pudo guardar la comanda');
       }
       const savedSale = data.sale ?? data.item;
-      setCheckoutSale(savedSale);
+      if (closeForm.isStaffSale) {
+        setNotice({
+          type: data.warnings?.length ? 'warn' : 'ok',
+          text: data.warnings?.length ? data.warnings.join(' · ') : `Consumo personal #${savedSale.id} registrado · Deuda ${money(savedSale.staffDebtAmount)}`,
+        });
+      } else {
+        setCheckoutSale(savedSale);
+      }
       setEditingSaleId(null);
       setItems([]);
       setProductQtyDrafts({});
@@ -532,7 +549,7 @@ export default function PosScreen() {
       setQ('');
       setAddQty('1');
       // En mesa arranca siempre vacío (sin recordar última mesa).
-      setCloseForm((f) => ({ ...f, table: '', generalObservation: '', deliveryAddress: '' }));
+      setCloseForm((f) => ({ ...f, table: '', generalObservation: '', deliveryAddress: '', deliveryFee: '', isStaffSale: false }));
       setNotice({
         type: data.warnings?.length ? 'warn' : 'ok',
         text: data.warnings?.length ? data.warnings.join(' · ') : `Comanda #${savedSale.id} guardada`,
@@ -546,6 +563,18 @@ export default function PosScreen() {
   };
 
   // Apertura obligatoria acotada a la pantalla de creación de ventas; el menú y el resto de la app siguen disponibles.
+  useEffect(() => {
+    if (notice?.type === 'error') {
+      document.getElementById('pos-notice')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }, [notice]);
+
+  useEffect(() => {
+    if (!notice || notice.type === 'error') return;
+    const t = setTimeout(() => setNotice(null), 5000);
+    return () => clearTimeout(t);
+  }, [notice]);
+
   if (cashSession === undefined) {
     return (
       <div className="min-h-[50dvh] flex items-center justify-center p-4">
@@ -598,23 +627,27 @@ export default function PosScreen() {
     );
   }
 
+  const noticeNode = notice ? (
+    <div
+      id="pos-notice"
+      role={notice.type === 'error' ? 'alert' : 'status'}
+      className={`sticky top-2 z-20 rounded-2xl px-4 py-3 text-sm flex items-start gap-2 border shadow-sm ${
+        notice.type === 'error'
+          ? 'bg-danger/10 border-danger/30 text-danger backdrop-blur'
+          : notice.type === 'warn'
+          ? 'bg-accent/40 border-line text-ink backdrop-blur'
+          : 'bg-ok/10 border-ok/30 text-ok backdrop-blur'
+      }`}
+    >
+      {notice.type !== 'ok' && <AlertTriangle size={17} className="shrink-0 mt-0.5" />}
+      <span className="flex-1">{notice.text}</span>
+      <button type="button" onClick={() => setNotice(null)} aria-label="Cerrar" className="rounded-lg flex items-center justify-center shrink-0 hover:bg-surface2"><X size={16} /></button>
+    </div>
+  ) : null;
+
   return (
     <div className="space-y-4">
-      {notice && (
-        <div
-          className={`rounded-2xl px-4 py-3 text-sm flex items-start gap-2 border ${
-            notice.type === 'error'
-              ? 'bg-danger/10 border-danger/30 text-danger'
-              : notice.type === 'warn'
-              ? 'bg-accent/40 border-line text-ink'
-              : 'bg-ok/10 border-ok/30 text-ok'
-          }`}
-        >
-          {notice.type !== 'ok' && <AlertTriangle size={17} className="shrink-0 mt-0.5" />}
-          <span className="flex-1">{notice.text}</span>
-          <button type="button" onClick={() => setNotice(null)} aria-label="Cerrar" className="rounded-lg flex items-center justify-center shrink-0 hover:bg-surface2"><X size={16} /></button>
-        </div>
-      )}
+      {noticeNode}
 
       {/* 1. Search-first: combobox + cantidad a agregar (crea N unidades independientes) */}
       <div className="relative">
@@ -907,6 +940,24 @@ export default function PosScreen() {
       <div className="card p-4 space-y-3">
         <h3 className="font-extrabold text-sm">Cierre de comanda</h3>
 
+        <div className="flex items-center justify-between gap-3 rounded-2xl bg-surface2 border border-line px-4 py-3">
+          <div className="min-w-0">
+            <div className="text-xs font-extrabold">Para mí (consumo personal)</div>
+            <div className="text-[11px] text-muted">No cobra en caja: registra deuda para descontar en nómina.</div>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={closeForm.isStaffSale}
+            aria-label="Para mí (consumo personal)"
+            disabled={Boolean(editingSaleId)}
+            onClick={() => setCloseForm((f) => ({ ...f, isStaffSale: !f.isStaffSale }))}
+            className={`touch w-12 h-7 rounded-full p-1 shrink-0 transition-colors disabled:opacity-40 ${closeForm.isStaffSale ? 'bg-accent' : 'bg-line'}`}
+          >
+            <span className={`block w-5 h-5 rounded-full bg-surface shadow transition-transform ${closeForm.isStaffSale ? 'translate-x-5' : ''}`} />
+          </button>
+        </div>
+
         <div>
           <label className="block text-xs font-semibold text-muted mb-1">Tipo de pedido</label>
           <div className="grid grid-cols-2 gap-2">
@@ -956,12 +1007,29 @@ export default function PosScreen() {
         )}
 
         {capabilities.usesDeliveryAddress && closeForm.orderType === 'DELIVERY' && (
-          <input
-            value={closeForm.deliveryAddress}
-            onChange={(e) => setCloseForm((f) => ({ ...f, deliveryAddress: e.target.value }))}
-            placeholder="Dirección de domicilio"
-            className="w-full rounded-2xl bg-surface2 border border-line px-4 py-3 text-sm"
-          />
+          <>
+            <input
+              value={closeForm.deliveryAddress}
+              onChange={(e) => setCloseForm((f) => ({ ...f, deliveryAddress: e.target.value }))}
+              placeholder="Dirección de domicilio"
+              className="w-full rounded-2xl bg-surface2 border border-line px-4 py-3 text-sm"
+            />
+            <div>
+              <label className="block text-xs font-semibold text-muted mb-1">Valor domicilio (informativo)</label>
+              <div className="flex items-center rounded-2xl bg-surface2 border border-line px-4 py-3">
+                <span className="text-muted mr-2 text-sm">$</span>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={formatThousands(closeForm.deliveryFee)}
+                  onChange={(e) => setCloseForm((f) => ({ ...f, deliveryFee: String(parseThousands(e.target.value)) }))}
+                  placeholder="0"
+                  className="bg-transparent outline-none w-full text-sm"
+                />
+              </div>
+              <p className="text-[11px] text-muted mt-1">Solo informativo: no se suma al total ni al cobro.</p>
+            </div>
+          </>
         )}
 
         {capabilities.usesGames && games.length > 0 && (
@@ -990,8 +1058,16 @@ export default function PosScreen() {
 
         <div className="flex items-center justify-between pt-2 border-t border-line">
           <div>
-            <div className="text-xs text-muted">Total comanda</div>
-            <div className="text-2xl font-extrabold">{money(total)}</div>
+            <div className="text-xs text-muted">{closeForm.isStaffSale ? 'Deuda personal a nómina' : 'Total comanda'}</div>
+            <div className="text-2xl font-extrabold">{money(closeForm.isStaffSale ? staffDebtTotal : total)}</div>
+            {closeForm.isStaffSale && (
+              <div className="text-[11px] text-muted mt-1">
+                Subtotal {money(total)} · Desc. personal {staffDiscountPercent}% (-{money(staffDiscountAmount)})
+              </div>
+            )}
+            {!closeForm.isStaffSale && capabilities.usesDeliveryAddress && closeForm.orderType === 'DELIVERY' && parseThousands(closeForm.deliveryFee) > 0 && (
+              <div className="text-[11px] text-muted mt-1">Domicilio (informativo, no suma): {money(parseThousands(closeForm.deliveryFee))}</div>
+            )}
           </div>
           <button
             type="button"

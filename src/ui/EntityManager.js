@@ -104,11 +104,14 @@ export default function EntityManager({ entity, permissions, optionSets = {}, ex
   };
 
   const handleDelete = async (row) => {
-    if (!window.confirm(`¿Eliminar ${entity.singular} "${row.name ?? row.id}"?`)) return;
+    const confirmMsg = entity.deleteConfirm
+      ? entity.deleteConfirm(row)
+      : `¿Eliminar ${entity.singular} "${row.name ?? row.id}"?`;
+    if (!window.confirm(confirmMsg)) return;
     const res = await fetch(`${entity.apiPath}/${row.id}`, { method: 'DELETE' });
     if (!res.ok) {
       const data = await res.json();
-      setNotice(data.error?.message ?? 'No se pudo eliminar');
+      setNotice(data.error?.message ?? (entity.deleteError ?? 'No se pudo eliminar'));
       return;
     }
     load();

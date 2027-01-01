@@ -993,6 +993,118 @@ await check('Limpieza de tenant de prueba', async () => {
   }
 });
 
+await check('SPEC-0018: desactivar usuario invalida su sesión cookie activa y protege al último ADMIN', async () => {
+  const suffix = Date.now();
+  const username = `inactive_${suffix}`;
+  const email = `${username}@posant.demo`;
+  const created = await admin.api('/api/users', {
+    method: 'POST',
+    body: { username, email, password: 'temp123', role: 'WORKER', defaultBranchId: admin.session.user.defaultBranchId ?? null },
+  });
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  const targetId = created.body.item.id;
+  const session = await login('hierba-mala', username, 'temp123');
+  assert.equal((await session.api('/api/inventory')).status, 200);
+
+  const blocked = await admin.api(`/api/users/${targetId}`, { method: 'DELETE' });
+  assert.equal(blocked.status, 200, JSON.stringify(blocked.body));
+  assert.equal((await session.api('/api/inventory')).status, 401, 'La cookie vigente debe quedar invalidada');
+  const loginAgain = await login('hierba-mala', username, 'temp123', { allowDenied: true });
+  assert.equal(loginAgain.session?.user?.id, undefined);
+
+  const self = await admin.api(`/api/users/${admin.session.user.id}`, { method: 'DELETE' });
+  assert.equal(self.status, 400, JSON.stringify(self.body));
+  const admins = await db.user.count({ where: { tenantId: tenant.id, role: 'ADMIN', isActive: true } });
+  if (admins === 1) {
+    const last = await admin.api(`/api/users/${admin.session.user.id}`, { method: 'PATCH', body: { role: 'WORKER' } });
+    assert.equal(last.status, 409, JSON.stringify(last.body));
+  }
+  const reactivated = await admin.api(`/api/users/${targetId}`, { method: 'PATCH', body: { isActive: true } });
+  assert.equal(reactivated.status, 200);
+  await admin.api(`/api/users/${targetId}`, { method: 'DELETE' });
+  await db.user.deleteMany({ where: { id: targetId, isActive: false } });
+});
+
+await check('SPEC-0021: orden de inventario guardado por usuario y aislado entre usuarios', async () => {
+  const inv = await admin.api('/api/inventory');
+  assert.equal(inv.status, 200);
+  assert.ok(inv.body.categories.length >= 1);
+  const group = inv.body.categories[0];
+  const orders = [
+    { targetType: 'CATEGORY', targetId: Number(group.id ?? 0), position: 0 },
+    ...group.items.slice(0, 2).map((item, idx) => ({ targetType: item.targetType, targetId: item.id, position: idx })),
+  ];
+  const saved = await admin.api('/api/inventory/order', { method: 'POST', body: { orders } });
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  const got = await admin.api('/api/inventory/order');
+  assert.equal(got.status, 200);
+  assert.equal(got.body.orders.length, orders.length);
+  const after = await admin.api('/api/inventory');
+  assert.equal(after.body.hasCustomOrder, true);
+  const workerOrder = await worker.api('/api/inventory/order');
+  assert.equal(workerOrder.body.orders.length, 0, 'El orden de ADMIN no debe afectar a WORKER');
+  const reset = await admin.api('/api/inventory/order', { method: 'DELETE' });
+  assert.equal(reset.status, 200);
+  assert.equal((await admin.api('/api/inventory')).body.hasCustomOrder, false);
+});
+
+await check('SPEC-0022: venta «Para mí» genera deuda, descuenta stock, no afecta caja y solo ADMIN marca pagado', async () => {
+  const originalDiscount = (await db.tenant.findUniqueOrThrow({ where: { id: tenant.id } })).staffDiscountPercent;
+  await db.tenant.update({ where: { id: tenant.id }, data: { staffDiscountPercent: 25 } });
+  const product = await db.product.findFirst({ where: { tenantId: tenant.id, isActive: true, stock: { gt: 1 }, ingredients: { none: {} } } })
+    ?? await db.product.findFirstOrThrow({ where: { tenantId: tenant.id, isActive: true, stock: { gt: 1 } } });
+  const directStock = await db.productIngredient.count({ where: { productId: product.id } }) === 0;
+  const stockBefore = product.stock;
+  const movementsBefore = await db.inventoryMovement.count({ where: { tenantId: tenant.id } });
+  const price = product.price;
+  const exemptBefore = product.isStaffDiscountExempt;
+  await db.product.update({ where: { id: product.id }, data: { isStaffDiscountExempt: false } });
+
+  const totalsBefore = await admin.api('/api/sales/today');
+  const created = await worker.api('/api/sales', {
+    method: 'POST',
+    body: {
+      items: [{ productId: product.id, quantity: 1, additions: [] }],
+      orderType: 'TAKEAWAY',
+      table: 'NEGRO',
+      isStaffSale: true,
+    },
+  });
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  const sale = created.body.sale;
+  assert.equal(sale.isStaffSale, true);
+  assert.equal(sale.status, 'OPEN');
+  assert.equal(sale.cashSessionId, null);
+  assert.equal(sale.payments.length, 0);
+  assert.equal(sale.staffDiscountPercent, 25);
+  assert.equal(sale.staffDiscountAmount, Math.round(price * 25) / 100);
+  assert.equal(sale.staffDebtAmount, Math.round((price - sale.staffDiscountAmount) * 100) / 100);
+  const stockAfter = (await db.product.findUniqueOrThrow({ where: { id: product.id } })).stock;
+  const movementsAfter = await db.inventoryMovement.count({ where: { tenantId: tenant.id } });
+  if (directStock) assert.ok(stockAfter < stockBefore, 'La venta de personal debe descontar inventario');
+  assert.ok(movementsAfter > movementsBefore, 'La venta de personal debe registrar movimientos de inventario');
+  const totalsAfter = await admin.api('/api/sales/today');
+  assert.equal(totalsAfter.body.total, totalsBefore.body.total, 'No debe alterar totales del día');
+  const payAttempt = await admin.api(`/api/sales/${sale.id}/pay`, { method: 'POST', body: { paymentType: 'CASH' } });
+  assert.equal(payAttempt.status, 409);
+
+  const workerDebts = await worker.api('/api/staff-debts');
+  assert.equal(workerDebts.status, 200);
+  assert.ok(workerDebts.body.items.every((i) => i.staffUserId === worker.session.user.id));
+  const workerPay = await worker.api(`/api/staff-debts/${sale.id}/pay`, { method: 'POST' });
+  assert.equal(workerPay.status, 403);
+  const adminPay = await admin.api(`/api/staff-debts/${sale.id}/pay`, { method: 'POST' });
+  assert.equal(adminPay.status, 200, JSON.stringify(adminPay.body));
+  assert.ok(adminPay.body.item.staffDebtPaidAt);
+  assert.equal(adminPay.body.item.status, 'OPEN');
+
+  const voided = await admin.api(`/api/sales/${sale.id}`, { method: 'DELETE', body: { reason: 'Prueba SPEC-0022' } });
+  assert.equal(voided.status, 200, JSON.stringify(voided.body));
+  assert.equal(voided.body.item.stockReversed, true);
+  await db.product.update({ where: { id: product.id }, data: { isStaffDiscountExempt: exemptBefore } });
+  await db.tenant.update({ where: { id: tenant.id }, data: { staffDiscountPercent: originalDiscount } });
+});
+
 await db.$disconnect();
 const failed = results.filter(([, status]) => status !== 'OK');
 console.log(`\n${results.length - failed.length}/${results.length} verificaciones exitosas`);

@@ -10,7 +10,7 @@ import { movementGroupWhere, groupMovementRows } from '@/application/inventory/i
 import CapabilityRegistry from '@/modules/registry/capability-registry';
 import { getInventoryStrategy } from '@/modules/strategies/inventory';
 import { applyStockChanges } from '@/core/inventory/stock-policy';
-import { calculateChange, calculateSaleTotals, splitPayments } from '@/core/sales/pricing';
+import { calculateChange, calculateSaleTotals, calculateStaffSaleTotals, splitPayments } from '@/core/sales/pricing';
 import { ORDER_TYPES } from '@/core/sales/order-types';
 import { formatComanda, formatTicket, buildWhatsAppLink } from '@/infrastructure/printers/thermal';
 import { normalizeTableReference, formatTableLine, tableInputValue } from '@/core/sales/table-reference';
@@ -339,6 +339,19 @@ test('Ticket y enlace WhatsApp incluyen total y cambio', () => {
   assert.match(text, /Cambio: \$11500/);
   const url = buildWhatsAppLink({ sale, products: [], branch: {}, tenant: {}, phone: '+57 300 111 2222' });
   assert.ok(url.startsWith('https://wa.me/573001112222?text='));
+});
+
+test('Ticket muestra domicilio informativo sin alterar el total', () => {
+  const sale = { id: 7, subtotal: 20000, totalAmount: 20000, paymentType: 'CASH', orderType: 'DELIVERY', deliveryFee: 5000 };
+  const text = formatTicket({
+    sale,
+    products: [{ quantity: 1, unitPrice: 20000, additions: [], product: { name: 'Arepa' } }],
+    branch: { name: 'Principal' },
+    tenant: { name: 'Hierba Mala' },
+  });
+  assert.match(text, /Total: \$20000/);
+  assert.match(text, /Domicilio \(no incluido\): \$5000/);
+  assert.doesNotMatch(text, /Total: \$25000/);
 });
 
 // 9. SPEC-0005: contraste del texto sobre el color de acento
@@ -775,4 +788,34 @@ test('SPEC-0016: groupItemsByCategory agrupa, ordena en español y deja Sin cate
   assert.deepEqual(ingredientsCfg.groupBy, { key: 'category', emptyLabel: 'Sin categoría' });
   assert.deepEqual(productsCfg.defaultOrder, { name: 'asc' });
   assert.deepEqual(ingredientsCfg.defaultOrder, { name: 'asc' });
+});
+
+test('SPEC-0020: productSchema acepta preparationRecipe y entity config expone showRecipe', () => {
+  const parsed = productSchema.parse({
+    name: 'Hamburguesa', price: 1000, categoryId: 1,
+    preparationRecipe: 'Asar la carne 3 min por lado y montar con pan y salsa.',
+  });
+  assert.equal(parsed.preparationRecipe, 'Asar la carne 3 min por lado y montar con pan y salsa.');
+  assert.equal(getEntity('products').showRecipe, true);
+});
+
+test('SPEC-0022: calculateStaffSaleTotals descuenta solo base de productos no exentos (nunca adiciones)', () => {
+  const items = [
+    { unitPrice: 1000, quantity: 2, isStaffDiscountExempt: false, additions: [{ price: 200 }] },
+    { unitPrice: 500, quantity: 1, isStaffDiscountExempt: true, additions: [{ price: 100 }] },
+  ];
+  // subtotal = 2*(1000+200) + (500+100) = 3000 ; base descontable = 2000
+  const totals = calculateStaffSaleTotals(items, { discountPercent: 20 });
+  assert.equal(totals.subtotal, 3000);
+  assert.equal(totals.discountBase, 2000);
+  assert.equal(totals.discountAmount, 400);
+  assert.equal(totals.totalAmount, 2600);
+});
+
+test('SPEC-0022: RBAC de deudas de personal', () => {
+  assert.deepEqual(PERMISSIONS['staff:read'], ['ADMIN', 'WORKER']);
+  assert.deepEqual(PERMISSIONS['staff:pay'], ['ADMIN']);
+  assert.equal(can('WORKER', 'staff:pay'), false);
+  assert.equal(can('ADMIN', 'staff:pay'), true);
+  assert.ok(MORE_ITEMS.some((i) => i.href === '/staff-debts' && i.permission === 'staff:read'));
 });

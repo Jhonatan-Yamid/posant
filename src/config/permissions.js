@@ -57,10 +57,14 @@ export const PERMISSIONS = {
   'users:read': ['ADMIN'],
   'users:create': ['ADMIN'],
   'users:update': ['ADMIN'],
+  'users:delete': ['ADMIN'],
 
   'branches:read': ['ADMIN'],
   'branches:create': ['ADMIN'],
   'branches:update': ['ADMIN'],
+
+  'staff:read': ['ADMIN', 'WORKER'],
+  'staff:pay': ['ADMIN'],
 
   'platform:manage': ['SUPERADMIN'],
 };
@@ -89,4 +93,5 @@ export const MORE_ITEMS = [
   { href: '/users', label: 'Usuarios', icon: 'Users', permission: 'users:read' },
   { href: '/branches', label: 'Sucursales', icon: 'Building2', permission: 'branches:read' },
   { href: '/settings', label: 'Configuración', icon: 'Settings', permission: 'settings:read' },
+  { href: '/staff-debts', label: 'Consumo personal / Nómina', icon: 'Users', permission: 'staff:read' },
 ];
