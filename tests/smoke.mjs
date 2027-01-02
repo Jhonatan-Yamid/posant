@@ -144,8 +144,8 @@ await check('SPEC-0006: cron 05:00 protegido, cierra con diferencia 0 y sin cier
     assert.equal(closed.declaredCash, 50000);
     assert.equal(closed.differenceCash, 0);
     assert.equal(closed.closedById, null);
-    assert.equal(closed.closedAt.getHours(), 5);
-    assert.equal(closed.closedAt.getDate(), openedAt.getDate() + 1);
+    const expectedClose = new Date(openedAt.getFullYear(), openedAt.getMonth(), openedAt.getDate() + 1, 5, 0, 0);
+    assert.equal(closed.closedAt.getTime(), expectedClose.getTime());
   } finally {
     await db.cashRegisterSession.delete({ where: { id: due.id } }).catch(() => {});
   }

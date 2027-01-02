@@ -2,19 +2,17 @@ import { z } from 'zod';
 import prisma from '@/infrastructure/db/prisma/client';
 import { badRequest, conflict, notFound } from '@/core/errors';
 
+const priceDraftItemSchema = z.object({
+  productId: z.number().int().positive(),
+  draftPrice: z.number().min(0),
+  draftRappiPrice: z.number().min(0).nullable().optional(),
+  notes: z.string().max(300).nullable().optional(),
+});
+
 const createBatchSchema = z.object({
   name: z.string().min(1).max(120),
   notes: z.string().max(1000).nullable().optional(),
-  items: z
-    .array(
-      z.object({
-        productId: z.number().int().positive(),
-        draftPrice: z.number().min(0),
-        draftRappiPrice: z.number().min(0).nullable().optional(),
-        notes: z.string().max(300).nullable().optional(),
-      })
-    )
-    .default([]),
+  items: z.array(priceDraftItemSchema).default([]),
 });
 
 const updateDraftSchema = z.object({
@@ -70,7 +68,7 @@ export async function createBatch(ctx, raw) {
 }
 
 export async function addBatchItems(ctx, batchId, raw) {
-  const data = z.object({ items: createBatchSchema.shape.items.min(1) }).parse(raw);
+  const data = z.object({ items: z.array(priceDraftItemSchema).min(1) }).parse(raw);
   return prisma.$transaction(async (tx) => {
     const batch = await tx.priceDraftBatch.findFirst({
       where: { id: Number(batchId), tenantId: ctx.tenantId },

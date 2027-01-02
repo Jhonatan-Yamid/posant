@@ -1105,6 +1105,24 @@ await check('SPEC-0022: venta «Para mí» genera deuda, descuenta stock, no afe
   await db.tenant.update({ where: { id: tenant.id }, data: { staffDiscountPercent: originalDiscount } });
 });
 
+await check('Borrador de precios: agregar ítem a un lote DRAFT sin error interno', async () => {
+  const product = await db.product.findFirst({ where: { tenantId: tenant.id } });
+  assert.ok(product, 'Debe existir al menos un producto del tenant');
+  const batch = await admin.api('/api/price-drafts', {
+    method: 'POST', body: { name: 'Regresión agregar ítem', items: [] },
+  });
+  assert.equal(batch.status, 201, JSON.stringify(batch.body));
+  const batchId = batch.body.item.id;
+  const added = await admin.api(`/api/price-drafts/${batchId}/items`, {
+    method: 'POST', body: { items: [{ productId: product.id, draftPrice: product.price + 100 }] },
+  });
+  assert.equal(added.status, 201, JSON.stringify(added.body));
+  assert.equal(added.body.item.items.length, 1);
+  assert.equal(added.body.item.items[0].draftPrice, product.price + 100);
+  const cancelled = await admin.api(`/api/price-drafts/${batchId}/cancel`, { method: 'POST' });
+  assert.equal(cancelled.status, 200, JSON.stringify(cancelled.body));
+});
+
 await db.$disconnect();
 const failed = results.filter(([, status]) => status !== 'OK');
 console.log(`\n${results.length - failed.length}/${results.length} verificaciones exitosas`);
