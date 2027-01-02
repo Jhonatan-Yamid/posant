@@ -168,6 +168,39 @@ await check('WORKER descuento en venta → 403', async () => {
   assert.equal(res.status, 403, JSON.stringify(res.body));
 });
 
+await check('WORKER crea venta con unitPrice del catálogo (POS) pero no con precio alterado', async () => {
+  const menuCat = await db.category.findFirstOrThrow({ where: { tenantId: tenant.id, isInventory: false } });
+  const product = await admin.api('/api/products', { method: 'POST', body: {
+    name: 'POS WORKER price', price: 4500, stock: 5, hasDirectStock: true, categoryId: menuCat.id,
+  } });
+  assert.equal(product.status, 201, JSON.stringify(product.body));
+  const productId = product.body.item.id;
+  let saleId = null;
+  try {
+    const ok = await worker.api('/api/sales', { method: 'POST', body: {
+      items: [{ productId, quantity: 1, unitPrice: product.body.item.price }],
+      table: '4', payNow: true, paymentType: 'CASH',
+    } });
+    assert.equal(ok.status, 201, JSON.stringify(ok.body));
+    saleId = ok.body.sale.id;
+    assert.equal(ok.body.sale.products[0].unitPrice, 4500);
+    const denied = await worker.api('/api/sales', { method: 'POST', body: {
+      items: [{ productId, quantity: 1, unitPrice: 1000 }],
+      table: '4', payNow: true, paymentType: 'CASH',
+    } });
+    assert.equal(denied.status, 403, JSON.stringify(denied.body));
+  } finally {
+    if (saleId) {
+      await db.salePayment.deleteMany({ where: { saleId } });
+      await db.saleProductAddition.deleteMany({ where: { saleProduct: { saleId } } });
+      await db.saleProduct.deleteMany({ where: { saleId } });
+      await db.sale.delete({ where: { id: saleId } }).catch(() => {});
+    }
+    await db.inventoryMovement.deleteMany({ where: { productId } });
+    await db.product.delete({ where: { id: productId } }).catch(() => {});
+  }
+});
+
 await check('WORKER anular venta → 403', async () => {
   const res = await worker.api('/api/sales/1', { method: 'DELETE', body: { reason: 'test' } });
   assert.equal(res.status, 403, JSON.stringify(res.body));
@@ -548,7 +581,7 @@ await check('SPEC-0002: CRUD de categorías (normalización, 409 duplicado, FK, 
   assert.equal(rename.body.item.name, 'Postres fríos');
 
   const product = await admin.api('/api/products', { method: 'POST', body: {
-    name: 'Brownie de prueba', price: 5000, stock: 10, categoryId: catId,
+    name: 'Brownie de prueba', price: 5000, stock: 10, hasDirectStock: true, categoryId: catId,
   } });
   assert.equal(product.status, 201, JSON.stringify(product.body));
   assert.equal(product.body.item.category, 'Postres fríos');
@@ -668,7 +701,7 @@ await check('SPEC-0010: compuestos ocultos del inventario y categoría de invent
 
   const direct = await admin.api('/api/products', {
     method: 'POST',
-    body: { name: 'Directo SPEC-0010', price: 6000, stock: 3, categoryId: menuCat.id,
+    body: { name: 'Directo SPEC-0010', price: 6000, stock: 3, hasDirectStock: true, categoryId: menuCat.id,
       inventoryCategoryId: cerveceria.id, typeUnity: 'botella' },
   });
   assert.equal(direct.status, 201, JSON.stringify(direct.body));
@@ -848,7 +881,7 @@ async function checkTenantCruds(newAdmin, tenantId, branchId, slug) {
     const cat = await newAdmin.api('/api/categories', { method: 'POST', body: { name: 'Bebidas nuevas', isAddition: false } });
     assert.equal(cat.status, 201, JSON.stringify(cat.body));
     const product = await newAdmin.api('/api/products', { method: 'POST', body: {
-      name: 'Gaseosa', price: 4000, stock: 5, categoryId: cat.body.item.id,
+      name: 'Gaseosa', price: 4000, stock: 5, hasDirectStock: true, categoryId: cat.body.item.id,
     } });
     assert.equal(product.status, 201, JSON.stringify(product.body));
     assert.equal(product.body.item.category, 'Bebidas nuevas');
@@ -1051,9 +1084,9 @@ await check('SPEC-0021: orden de inventario guardado por usuario y aislado entre
 await check('SPEC-0022: venta «Para mí» genera deuda, descuenta stock, no afecta caja y solo ADMIN marca pagado', async () => {
   const originalDiscount = (await db.tenant.findUniqueOrThrow({ where: { id: tenant.id } })).staffDiscountPercent;
   await db.tenant.update({ where: { id: tenant.id }, data: { staffDiscountPercent: 25 } });
-  const product = await db.product.findFirst({ where: { tenantId: tenant.id, isActive: true, stock: { gt: 1 }, ingredients: { none: {} } } })
+  const product = await db.product.findFirst({ where: { tenantId: tenant.id, isActive: true, stock: { gt: 1 }, hasDirectStock: true, ingredients: { none: {} } } })
     ?? await db.product.findFirstOrThrow({ where: { tenantId: tenant.id, isActive: true, stock: { gt: 1 } } });
-  const directStock = await db.productIngredient.count({ where: { productId: product.id } }) === 0;
+  const directStock = product.hasDirectStock;
   const stockBefore = product.stock;
   const movementsBefore = await db.inventoryMovement.count({ where: { tenantId: tenant.id } });
   const price = product.price;
@@ -1121,6 +1154,60 @@ await check('Borrador de precios: agregar ítem a un lote DRAFT sin error intern
   assert.equal(added.body.item.items[0].draftPrice, product.price + 100);
   const cancelled = await admin.api(`/api/price-drafts/${batchId}/cancel`, { method: 'POST' });
   assert.equal(cancelled.status, 200, JSON.stringify(cancelled.body));
+});
+
+await check('SPEC-0023: solo hasDirectStock descuenta stock; sin receta ni flag es control interno', async () => {
+  const menuCat = await db.category.findFirstOrThrow({ where: { tenantId: tenant.id, isInventory: false } });
+  const noStock = await admin.api('/api/products', {
+    method: 'POST', body: { name: 'Maicito SPEC-0023', price: 3000, categoryId: menuCat.id },
+  });
+  assert.equal(noStock.status, 201, JSON.stringify(noStock.body));
+  assert.equal(noStock.body.item.hasDirectStock, false);
+  assert.equal(noStock.body.item.stock, 0);
+  const direct = await admin.api('/api/products', {
+    method: 'POST', body: { name: 'Gaseosa SPEC-0023', price: 4000, stock: 3, hasDirectStock: true, categoryId: menuCat.id },
+  });
+  assert.equal(direct.status, 201, JSON.stringify(direct.body));
+  let saleId = null;
+  try {
+    const overview = await admin.api('/api/inventory');
+    assert.ok(overview.body.items.some((i) => i.targetType === 'PRODUCT' && i.id === direct.body.item.id));
+    assert.ok(!overview.body.items.some((i) => i.targetType === 'PRODUCT' && i.id === noStock.body.item.id));
+    const blockedAdjust = await admin.api('/api/inventory/adjust', {
+      method: 'POST', body: { targetType: 'PRODUCT', targetId: noStock.body.item.id, delta: 1 },
+    });
+    assert.equal(blockedAdjust.status, 400, JSON.stringify(blockedAdjust.body));
+    if (!(await admin.api('/api/cash-sessions')).body.item) {
+      const opened = await worker.api('/api/cash-sessions', { method: 'POST', body: { openingCash: 100000 } });
+      assert.equal(opened.status, 201, JSON.stringify(opened.body));
+    }
+    const movementsBefore = await db.inventoryMovement.count({ where: { tenantId: tenant.id } });
+    const sale = await admin.api('/api/sales', {
+      method: 'POST',
+      body: {
+        items: [
+          { productId: noStock.body.item.id, quantity: 2 },
+          { productId: direct.body.item.id, quantity: 1 },
+        ],
+        table: '4', payNow: true, paymentType: 'CASH',
+      },
+    });
+    assert.equal(sale.status, 201, JSON.stringify(sale.body));
+    saleId = sale.body.sale.id;
+    const movementsAfter = await db.inventoryMovement.count({ where: { tenantId: tenant.id } });
+    assert.equal(movementsAfter - movementsBefore, 1, 'Solo el producto con stock directo genera movimiento');
+    const directRow = await db.product.findUniqueOrThrow({ where: { id: direct.body.item.id } });
+    assert.equal(directRow.stock, 2);
+  } finally {
+    if (saleId) {
+      await db.salePayment.deleteMany({ where: { saleId } });
+      await db.saleProductAddition.deleteMany({ where: { saleProduct: { saleId } } });
+      await db.saleProduct.deleteMany({ where: { saleId } });
+      await db.sale.delete({ where: { id: saleId } }).catch(() => {});
+    }
+    await db.inventoryMovement.deleteMany({ where: { productId: direct.body.item.id } });
+    await db.product.deleteMany({ where: { id: { in: [noStock.body.item.id, direct.body.item.id] } } });
+  }
 });
 
 await db.$disconnect();

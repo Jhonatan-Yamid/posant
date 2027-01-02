@@ -17,7 +17,7 @@ export const GET = withErrorHandling(async (req) => {
     where,
     select: {
       id: true, name: true, price: true, rappiPrice: true, stock: true, minStock: true,
-      typeUnity: true, barcode: true, categoryId: true, isStaffDiscountExempt: true,
+      typeUnity: true, barcode: true, categoryId: true, isStaffDiscountExempt: true, hasDirectStock: true,
       category: { select: { name: true, isAddition: true } },
       ingredients: { select: { ingredientId: true, quantity: true } },
     },

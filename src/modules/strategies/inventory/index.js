@@ -7,7 +7,7 @@ export const DIRECT_ONLY = 'DIRECT_ONLY';
 const round = (n) => Math.round((Number(n) + Number.EPSILON) * 10000) / 10000;
 
 function recipeFirst({ products }) {
-  // products: [{ id, quantity, product: { id, stock, ingredients: [{ingredientId, quantity, ingredient:{stock,name,typeUnity}}] } }]
+  // products: [{ id, quantity, product: { id, stock, hasDirectStock, ingredients: [{ingredientId, quantity, ingredient:{stock,name,typeUnity}}] } }]
   const requirements = new Map();
   let usesRecipe = false;
 
@@ -29,7 +29,7 @@ function recipeFirst({ products }) {
         current.required = round(current.required + need);
         requirements.set(key, current);
       }
-    } else {
+    } else if (item.product?.hasDirectStock) {
       const key = `product:${item.productId}`;
       const need = round(item.quantity);
       const current = requirements.get(key) ?? {

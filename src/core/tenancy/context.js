@@ -12,7 +12,8 @@ export async function getContext() {
   const u = session.user;
 
   // Platform plane: SUPERADMIN has no tenant scope and never enters enterTenantScope().
-  if (u.role === 'SUPERADMIN') {
+  // Si la cookie conserva role SUPERADMIN pero ya tiene tenantId, se revalida en la rama tenant.
+  if (u.role === 'SUPERADMIN' && !u.tenantId) {
     const dbSuper = await runWithTenant(null, () =>
       prisma.user.findFirst({
         where: { id: Number(u.id), role: 'SUPERADMIN', isActive: true },

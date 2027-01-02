@@ -88,7 +88,7 @@ async function ensureAdditionProducts(tenantId) {
     const exists = await prisma.product.findFirst({ where: { tenantId, barcode: data.barcode } });
     if (!exists) {
       await prisma.product.create({
-        data: { ...data, tenantId, categoryId: category.id, inventoryCategoryId: invCategory?.id ?? null, typeUnity: 'und' },
+        data: { ...data, tenantId, categoryId: category.id, inventoryCategoryId: invCategory?.id ?? null, typeUnity: 'und', hasDirectStock: true },
       });
     }
   }
@@ -226,12 +226,12 @@ async function main() {
       name: 'Hamburguesa Doble', categoryId: categories['Hamburguesas'], price: 24500, rappiPrice: 25500, barcode: '7701000000028',
       recipe: [['Pan brioche', 2], ['Carne de res', 2], ['Queso cheddar', 2], ['Lechuga', 1]],
     },
-    { name: 'Cerveza Nacional', categoryId: categories['Cervezas'], inventoryCategoryId: categories['Cervecería'], price: 6500, stock: 24, minStock: 6, barcode: '7701000000035' },
+    { name: 'Cerveza Nacional', categoryId: categories['Cervezas'], inventoryCategoryId: categories['Cervecería'], price: 6500, stock: 24, minStock: 6, barcode: '7701000000035', hasDirectStock: true },
     { name: 'Limonada de panela', categoryId: categories['Bebidas'], price: 5000, barcode: '7701000000042', recipe: [['Limón', 2], ['Panela', 1]] },
-    { name: 'Papas fritas', categoryId: categories['Entradas'], inventoryCategoryId: categories['D1'], price: 9000, stock: 20, minStock: 5, barcode: '7701000000059' },
-    { name: 'Queso extra', categoryId: categories['Adiciones'], inventoryCategoryId: categories['Distribuidora'], price: 2000, stock: 50, barcode: '7701000000066' },
-    { name: 'Carne extra', categoryId: categories['Adiciones'], inventoryCategoryId: categories['Distribuidora'], price: 4500, stock: 30, barcode: '7701000000073' },
-    { name: 'Tocino', categoryId: categories['Adiciones'], inventoryCategoryId: categories['Distribuidora'], price: 3000, stock: 30, barcode: '7701000000080' },
+    { name: 'Papas fritas', categoryId: categories['Entradas'], inventoryCategoryId: categories['D1'], price: 9000, stock: 20, minStock: 5, barcode: '7701000000059', hasDirectStock: true },
+    { name: 'Queso extra', categoryId: categories['Adiciones'], inventoryCategoryId: categories['Distribuidora'], price: 2000, stock: 50, barcode: '7701000000066', hasDirectStock: true },
+    { name: 'Carne extra', categoryId: categories['Adiciones'], inventoryCategoryId: categories['Distribuidora'], price: 4500, stock: 30, barcode: '7701000000073', hasDirectStock: true },
+    { name: 'Tocino', categoryId: categories['Adiciones'], inventoryCategoryId: categories['Distribuidora'], price: 3000, stock: 30, barcode: '7701000000080', hasDirectStock: true },
   ];
   for (const { recipe = [], ...data } of products) {
     await prisma.product.create({

@@ -45,6 +45,10 @@ export async function createProduct(ctx, raw) {
       ? await validateCategory(tx, ctx, data.inventoryCategoryId, { inventory: true })
       : null;
     const recipe = await validateRecipe(tx, ctx, ingredients);
+    const directStock = recipe.length === 0 && data.hasDirectStock === true;
+    if (recipe.length > 0 && data.hasDirectStock) {
+      throw badRequest('Un producto con receta no puede marcar stock directo');
+    }
     if (recipe.length > 0 && (data.stock > 0 || data.minStock > 0)) {
       throw badRequest('Un producto con receta no puede tener stock propio: ajuste sus ingredientes');
     }
@@ -53,9 +57,10 @@ export async function createProduct(ctx, raw) {
         ...data,
         categoryId,
         inventoryCategoryId,
-        stock: recipe.length > 0 ? 0 : data.stock,
-        minStock: recipe.length > 0 ? 0 : data.minStock,
-        inventoryCategoryId: recipe.length > 0 ? null : inventoryCategoryId,
+        hasDirectStock: directStock,
+        stock: directStock ? data.stock : 0,
+        minStock: directStock ? data.minStock : 0,
+        inventoryCategoryId: directStock ? inventoryCategoryId : null,
         tenantId: ctx.tenantId,
         ingredients: {
           create: recipe.map((r) => ({
@@ -103,12 +108,21 @@ export async function updateProduct(ctx, id, raw) {
     } else {
       recipeLength = await tx.productIngredient.count({ where: { productId: existing.id, tenantId: ctx.tenantId } });
     }
+    if (recipeLength > 0 && data.hasDirectStock) {
+      throw badRequest('Un producto con receta no puede marcar stock directo');
+    }
+    const nextDirectStock = recipeLength === 0 && (data.hasDirectStock ?? existing.hasDirectStock);
     const nextStock = data.stock ?? existing.stock;
     const nextMinStock = data.minStock ?? existing.minStock;
     if (recipeLength > 0 && (nextStock > 0 || nextMinStock > 0)) {
       throw badRequest('Un producto con receta no puede tener stock propio: ajuste sus ingredientes');
     }
-    if (recipeLength > 0) data.inventoryCategoryId = null;
+    data.hasDirectStock = nextDirectStock;
+    if (!nextDirectStock) {
+      data.stock = 0;
+      data.minStock = 0;
+      data.inventoryCategoryId = null;
+    }
     return tx.product.update({
       where: { id: existing.id },
       data,

@@ -31,6 +31,7 @@ export const productSchema = z.object({
   inventoryCategoryId: z.number().int().positive().nullable().optional(),
   isActive: z.boolean().default(true),
   isStaffDiscountExempt: z.boolean().default(false),
+  hasDirectStock: z.boolean().default(false),
   ingredients: recipeSchema.optional(),
 });
 

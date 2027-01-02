@@ -41,7 +41,9 @@ export const bulkAdjustSchema = z.object({
 export async function getInventoryOverview(ctx, { q = '', lowOnly = false } = {}) {
   const term = String(q).trim();
   const contains = term ? { name: { contains: term } } : {};
-  const composedFilter = inventoryMode(ctx) === 'DIRECT_ONLY' ? {} : { ingredients: { none: {} } };
+  const composedFilter = inventoryMode(ctx) === 'DIRECT_ONLY'
+    ? {}
+    : { ingredients: { none: {} }, hasDirectStock: true };
   const [products, ingredients, categories] = await Promise.all([
     prisma.product.findMany({
       where: { tenantId: ctx.tenantId, isActive: true, ...composedFilter, ...contains },

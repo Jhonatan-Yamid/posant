@@ -725,7 +725,7 @@ export default function PosScreen() {
                   <div className="min-w-0">
                     <div className="font-semibold text-sm truncate">{p.name}</div>
                     <div className="text-[11px] text-muted">
-                      {p.category} · {p.ingredients?.length ? 'Receta' : `Stock ${p.stock}`}
+                      {p.category} · {p.ingredients?.length ? 'Receta' : p.hasDirectStock ? `Stock ${p.stock}` : 'Sin control de stock'}
                       {p.barcode ? ` · ${p.barcode}` : ''}
                     </div>
                   </div>

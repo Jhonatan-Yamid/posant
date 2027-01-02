@@ -295,6 +295,7 @@ model Product {
   inventoryCategoryId Int?
   isActive           Boolean  @default(true)
   isStaffDiscountExempt Boolean @default(false)
+  hasDirectStock     Boolean  @default(false)
   createdAt          DateTime @default(now())
   updatedAt          DateTime @updatedAt
 

@@ -23,6 +23,7 @@ const commonProductFields = [
   { name: 'typeUnity', label: 'Unidad de inventario', type: 'select', default: 'und' },
   { name: 'description', label: 'Descripción', type: 'textarea' },
   { name: 'preparationRecipe', label: 'Receta / preparación (texto libre)', type: 'textarea' },
+  { name: 'hasDirectStock', label: 'Stock directo (sin receta de ingredientes)', type: 'boolean', default: false },
   { name: 'isActive', label: 'Activo', type: 'boolean', default: true },
 ];
 
@@ -111,6 +112,7 @@ export const ENTITIES = {
       { key: 'price', label: 'Precio', type: 'currency' },
       { key: 'rappiPrice', label: 'Rappi', type: 'currency' },
       { key: 'stock', label: 'Stock', type: 'number' },
+      { key: 'hasDirectStock', label: 'Stock directo' },
       { key: 'barcode', label: 'Código' },
     ],
     fieldOptions: { typeUnity: UNIT_FIELD_OPTIONS },

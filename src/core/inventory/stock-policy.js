@@ -9,10 +9,13 @@ export async function assertAdjustableProduct(tx, ctx, productId) {
   if (inventoryMode(ctx) === 'DIRECT_ONLY') return;
   const product = await tx.product.findFirst({
     where: { id: Number(productId), tenantId: ctx.tenantId },
-    select: { name: true, ingredients: { select: { ingredientId: true }, take: 1 } },
+    select: { name: true, hasDirectStock: true, ingredients: { select: { ingredientId: true }, take: 1 } },
   });
   if (product && product.ingredients.length > 0) {
     throw badRequest(`«${product.name}» se compone de ingredientes: ajuste sus ingredientes`);
+  }
+  if (product && !product.hasDirectStock) {
+    throw badRequest(`«${product.name}» no usa stock directo: su control es interno`);
   }
 }
 

@@ -94,7 +94,10 @@ async function loadEnrichedItems(tx, ctx, items) {
   return items.map((item) => {
     const product = byId.get(item.productId);
     if (!product) throw badRequest(`Producto ${item.productId} no disponible`);
-    if (item.unitPrice != null) requirePermission(ctx, 'sales:discount');
+    // El POS envía siempre unitPrice (snapshot del precio de catálogo); solo
+    // requiere permiso de descuento si el precio fue modificado respecto al catálogo.
+    const hasCustomPrice = item.unitPrice != null && Math.abs(Number(item.unitPrice) - Number(product.price)) > 0.001;
+    if (hasCustomPrice) requirePermission(ctx, 'sales:discount');
     return {
       ...item,
       unitPrice: item.unitPrice ?? product.price,

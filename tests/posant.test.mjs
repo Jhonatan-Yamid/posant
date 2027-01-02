@@ -162,7 +162,7 @@ test('Inventario: receta primero si existe, si no stock directo', () => {
     },
     {
       productId: 11, quantity: 3,
-      product: { id: 11, name: 'Cerveza', stock: 10, typeUnity: 'und', ingredients: [] },
+      product: { id: 11, name: 'Cerveza', stock: 10, typeUnity: 'und', hasDirectStock: true, ingredients: [] },
     },
   ];
   const { requirements, usesRecipe } = getInventoryStrategy('RECIPE_FIRST_ELSE_DIRECT')({ products });
@@ -176,6 +176,24 @@ test('Inventario: receta primero si existe, si no stock directo', () => {
   const direct = getInventoryStrategy('DIRECT_ONLY')({ products });
   assert.equal(direct.usesRecipe, false);
   assert.deepEqual(direct.requirements.map((r) => [r.targetType, r.required]), [['PRODUCT', 2], ['PRODUCT', 3]]);
+});
+
+// SPEC-0023: sin receta, solo descuenta stock si hasDirectStock=true explícito
+test('SPEC-0023: producto sin receta ni hasDirectStock no consume inventario', () => {
+  const products = [
+    {
+      productId: 11, quantity: 2,
+      product: { id: 11, name: 'Cerveza', stock: 10, typeUnity: 'und', hasDirectStock: true, ingredients: [] },
+    },
+    {
+      productId: 12, quantity: 3,
+      product: { id: 12, name: 'Maicito', stock: 0, typeUnity: 'und', hasDirectStock: false, ingredients: [] },
+    },
+  ];
+  const { requirements } = getInventoryStrategy('RECIPE_FIRST_ELSE_DIRECT')({ products });
+  assert.deepEqual(requirements.map((r) => [r.targetType, r.productId, r.required, r.available]),
+    [['PRODUCT', 11, 2, 10]]);
+  assert.equal(productSchema.parse({ name: 'Maicito', price: 5000, categoryId: 1 }).hasDirectStock, false);
 });
 
 // Helper: transacción simulada con rollback real ante excepción
