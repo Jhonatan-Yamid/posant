@@ -27,3 +27,4 @@
 | 2026-12-31 | [SPEC-0021](specs/SPEC-0021-orden-inventario-por-usuario.md) | Orden personal de inventario guardado por usuario (categorías e ítems, ▲/▼, restablecer) | IMPLEMENTED | §2, §4, §5, §6 |
 | 2026-12-31 | [SPEC-0022](specs/SPEC-0022-consumo-personal-y-nomina.md) | Consumo personal «Para mí» con descuento configurable, productos exentos, deuda/facturas y liquidación de nómina | IMPLEMENTED | §2, §4, §5, §6 |
 | 2027-01-02 | [SPEC-0023](specs/SPEC-0023-stock-directo-explicito.md) | `Product.hasDirectStock` explícito (sin receta, solo descuenta stock si está marcado; productos de control interno no consumen inventario) y fix del 403 al crear venta en POS con `unitPrice` del catálogo | IMPLEMENTED | §2, §3, §4, §5, §6 |
+| 2027-01-02 | [SPEC-0024](specs/SPEC-0024-exencion-descuento-personal-en-productos.md) | Casilla «Exento de descuento de personal» y columna en Productos (completa SPEC-0022 en la UI) | IMPLEMENTED | §3, §5, §6 |

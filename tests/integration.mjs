@@ -1210,6 +1210,42 @@ await check('SPEC-0023: solo hasDirectStock descuenta stock; sin receta ni flag 
   }
 });
 
+await check('SPEC-0024: ADMIN exime un producto del descuento de personal desde /api/products y WORKER no puede', async () => {
+  const menuCat = await db.category.findFirstOrThrow({ where: { tenantId: tenant.id, isInventory: false } });
+  const created = await admin.api('/api/products', {
+    method: 'POST', body: { name: 'Exento personal', price: 10000, categoryId: menuCat.id },
+  });
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  const productId = created.body.item.id;
+  const originalDiscount = (await db.tenant.findUniqueOrThrow({ where: { id: tenant.id } })).staffDiscountPercent;
+  let saleId = null;
+  try {
+    const denied = await worker.api(`/api/products/${productId}`, {
+      method: 'PATCH', body: { isStaffDiscountExempt: true },
+    });
+    assert.equal(denied.status, 403, JSON.stringify(denied.body));
+    const patched = await admin.api(`/api/products/${productId}`, {
+      method: 'PATCH', body: { isStaffDiscountExempt: true },
+    });
+    assert.equal(patched.status, 200, JSON.stringify(patched.body));
+    assert.equal(patched.body.item.isStaffDiscountExempt, true);
+    await db.tenant.update({ where: { id: tenant.id }, data: { staffDiscountPercent: 25 } });
+    const sale = await worker.api('/api/sales', {
+      method: 'POST',
+      body: { items: [{ productId, quantity: 1 }], orderType: 'TAKEAWAY', table: 'NEGRO', isStaffSale: true },
+    });
+    assert.equal(sale.status, 201, JSON.stringify(sale.body));
+    saleId = sale.body.sale.id;
+    assert.equal(sale.body.sale.staffDiscountPercent, 25);
+    assert.equal(sale.body.sale.staffDiscountAmount, 0);
+    assert.equal(sale.body.sale.staffDebtAmount, 10000);
+  } finally {
+    if (saleId) await db.sale.delete({ where: { id: saleId } }).catch(() => {});
+    await db.product.delete({ where: { id: productId } }).catch(() => {});
+    await db.tenant.update({ where: { id: tenant.id }, data: { staffDiscountPercent: originalDiscount } });
+  }
+});
+
 await db.$disconnect();
 const failed = results.filter(([, status]) => status !== 'OK');
 console.log(`\n${results.length - failed.length}/${results.length} verificaciones exitosas`);

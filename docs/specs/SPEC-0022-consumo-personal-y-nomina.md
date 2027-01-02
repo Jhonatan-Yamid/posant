@@ -12,7 +12,7 @@ El personal consume productos del negocio y requiere un descuento configurable, 
 
 ## Decisiones de diseño (confirmadas con el usuario)
 
-- **Configuración (`ADMIN`)**: `Tenant.staffDiscountPercent` (0–100) en `/settings`; `Product.isStaffDiscountExempt` en el formulario de productos.
+- **Configuración (`ADMIN`)**: `Tenant.staffDiscountPercent` (0–100) en `/settings`; `Product.isStaffDiscountExempt` en el formulario de productos (UI habilitada en `SPEC-0024`).
 - **Cálculo puro** (`calculateStaffSaleTotals`, `src/core/sales/pricing.js`): descuento aplicado **solo al precio base de productos no exentos** sobre el snapshot `SaleProduct.unitPrice`; **nunca** a adiciones. `subtotal` = suma de base + adiciones; `deuda` = `subtotal - descuento`.
 - **Venta «Para mí»** (`Sale.isStaffSale`, `staffUserId`, `staffDiscountPercent`, `staffDiscountAmount`, `staffDebtAmount`): interruptor en paso 6 del POS (`WORKER`/`ADMIN`). Se crea con `status: OPEN`, `cashSessionId: null`, **sin pagos**, pero **descuente inventario en la misma transacción atómica** (`prisma.$transaction`, `BLOCK`/`CLAMP_ZERO`). No exige caja abierta. El total con descuento se registra como deuda/factura del trabajador.
 - **Aislamiento financiero**: `getDailySalesTotals`, `listSales` (filtro `isStaffSale`), `report-service`, `expectedTotalsFromSales` y `paySale` excluyen/rechazan ventas de personal; `updateSale` las rechaza.

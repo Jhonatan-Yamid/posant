@@ -837,3 +837,10 @@ test('SPEC-0022: RBAC de deudas de personal', () => {
   assert.equal(can('ADMIN', 'staff:pay'), true);
   assert.ok(MORE_ITEMS.some((i) => i.href === '/staff-debts' && i.permission === 'staff:read'));
 });
+
+test('SPEC-0024: exención de descuento de personal expuesta en formulario y listado de productos', () => {
+  const products = getEntity('products');
+  assert.ok(products.fields.some((f) => f.name === 'isStaffDiscountExempt' && f.type === 'boolean' && f.default === false));
+  assert.ok(products.columns.some((c) => c.key === 'isStaffDiscountExempt'));
+  assert.equal(productSchema.parse({ name: 'Exento', price: 1000, categoryId: 1 }).isStaffDiscountExempt, false);
+});
