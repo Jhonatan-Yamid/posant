@@ -217,13 +217,13 @@ async function main() {
 
   const products = [
     {
-      name: 'Hamburguesa Clásica', categoryId: categories['Hamburguesas'], price: 18500, rappiPrice: 19500, barcode: '7701000000011',
+      name: 'Hamburguesa Clásica', categoryId: categories['Hamburguesas'], price: 18500, barcode: '7701000000011',
       recipe: [
         ['Pan brioche', 2], ['Carne de res', 1], ['Queso cheddar', 1], ['Lechuga', 1], ['Tomate', 1],
       ],
     },
     {
-      name: 'Hamburguesa Doble', categoryId: categories['Hamburguesas'], price: 24500, rappiPrice: 25500, barcode: '7701000000028',
+      name: 'Hamburguesa Doble', categoryId: categories['Hamburguesas'], price: 24500, barcode: '7701000000028',
       recipe: [['Pan brioche', 2], ['Carne de res', 2], ['Queso cheddar', 2], ['Lechuga', 1]],
     },
     { name: 'Cerveza Nacional', categoryId: categories['Cervezas'], inventoryCategoryId: categories['Cervecería'], price: 6500, stock: 24, minStock: 6, barcode: '7701000000035', hasDirectStock: true },
@@ -239,6 +239,7 @@ async function main() {
         ...data,
         tenantId: tenant.id,
         typeUnity: 'und',
+        rappiPrice: Math.round((data.price * (1 + Number(tenant.rappiMarginPercent ?? 35) / 100) + Number.EPSILON) * 100) / 100,
         stock: data.stock ?? 0,
         ingredients: {
           create: recipe.map(([name, quantity]) => ({

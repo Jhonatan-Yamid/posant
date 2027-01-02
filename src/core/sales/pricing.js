@@ -1,5 +1,9 @@
 export const roundMoney = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
 
+/** Precio Rappi derivado: precio normal + porcentaje de aplicación del tenant (35% por defecto). */
+export const calculateRappiPrice = (price, percent = 35) =>
+  roundMoney(Number(price ?? 0) * (1 + Number(percent ?? 35) / 100));
+
 export function calculateSaleTotals(items, { discountPercent = 0, taxPercentage = 0, channel = 'POS' } = {}) {
   let subtotal = 0;
   for (const item of items) {

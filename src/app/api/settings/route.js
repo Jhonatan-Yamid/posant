@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { guard } from '@/core/tenancy/context';
 import { withErrorHandling } from '@/core/errors';
 import { encryptSecret, decryptSecret } from '@/core/security/secret-box';
+import { calculateRappiPrice } from '@/core/sales/pricing';
 import prisma from '@/infrastructure/db/prisma/client';
 
 const nullableText = (max) =>
@@ -17,6 +18,7 @@ const settingsSchema = z.object({
   logoUrl: z.string().max(500).nullable().optional(),
   taxPercentage: z.number().min(0).max(100).optional(),
   staffDiscountPercent: z.number().min(0).max(100).optional(),
+  rappiMarginPercent: z.number().min(0).max(100).optional(),
   stockZeroPolicy: z.enum(['BLOCK', 'CLAMP_ZERO']).optional(),
   capabilities: z.record(z.string(), z.union([z.boolean(), z.string()])).nullable().optional(),
   cloudinaryCloudName: z.string().trim().max(100).nullable().optional(),
@@ -90,24 +92,51 @@ export const PATCH = withErrorHandling(async (req) => {
     tenantData.imapPassword = encryptSecret(imapPassword);
   }
 
-  const tenant = Object.keys(tenantData).length
-    ? await prisma.tenant.update({ where: { id: ctx.tenantId }, data: tenantData })
-    : await prisma.tenant.findUnique({ where: { id: ctx.tenantId } });
-
   const branchData = { branchName, branchAddress, branchPhone, printerApi };
   const hasBranchData = Object.values(branchData).some((v) => v !== undefined);
-  let branch = null;
-  if (hasBranchData) {
-    const targetId = branchId ?? ctx.branchId;
-    branch = await prisma.branch.update({
-      where: { id: targetId, tenantId: ctx.tenantId },
-      data: {
-        ...(branchName !== undefined ? { name: branchName } : {}),
-        ...(branchAddress !== undefined ? { address: branchAddress } : {}),
-        ...(branchPhone !== undefined ? { phone: branchPhone } : {}),
-        ...(printerApi !== undefined ? { printerApi } : {}),
-      },
-    });
-  }
+
+  const { tenant, branch } = await prisma.$transaction(async (tx) => {
+    const current = await tx.tenant.findUnique({ where: { id: ctx.tenantId }, select: { rappiMarginPercent: true } });
+    const percentChanged = tenantData.rappiMarginPercent !== undefined
+      && Number(tenantData.rappiMarginPercent) !== Number(current?.rappiMarginPercent ?? 35);
+    const tenant = Object.keys(tenantData).length
+      ? await tx.tenant.update({ where: { id: ctx.tenantId }, data: tenantData })
+      : await tx.tenant.findUnique({ where: { id: ctx.tenantId } });
+
+    if (percentChanged) {
+      const products = await tx.product.findMany({
+        where: { tenantId: ctx.tenantId },
+        select: { id: true, price: true },
+      });
+      const byRappiPrice = new Map();
+      for (const p of products) {
+        const rappiPrice = calculateRappiPrice(p.price, tenant.rappiMarginPercent);
+        if (!byRappiPrice.has(rappiPrice)) byRappiPrice.set(rappiPrice, []);
+        byRappiPrice.get(rappiPrice).push(p.id);
+      }
+      for (const [rappiPrice, ids] of byRappiPrice) {
+        await tx.product.updateMany({
+          where: { tenantId: ctx.tenantId, id: { in: ids } },
+          data: { rappiPrice },
+        });
+      }
+    }
+
+    let branch = null;
+    if (hasBranchData) {
+      const targetId = branchId ?? ctx.branchId;
+      branch = await tx.branch.update({
+        where: { id: targetId, tenantId: ctx.tenantId },
+        data: {
+          ...(branchName !== undefined ? { name: branchName } : {}),
+          ...(branchAddress !== undefined ? { address: branchAddress } : {}),
+          ...(branchPhone !== undefined ? { phone: branchPhone } : {}),
+          ...(printerApi !== undefined ? { printerApi } : {}),
+        },
+      });
+    }
+    return { tenant, branch };
+  });
+
   return Response.json({ tenant: sanitizeTenant(tenant), branch });
 });

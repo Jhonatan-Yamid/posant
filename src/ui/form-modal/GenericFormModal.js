@@ -158,7 +158,8 @@ export default function GenericFormModal({
   );
   const schema = extraPanel?.schema ?? entity.schema;
   const selectedRecipe = recipe.filter((r) => r.ingredientId);
-  const hideStock = Boolean(extraPanel?.enabled && selectedRecipe.length > 0);
+  const hasDirectStock = watch('hasDirectStock') === true;
+  const hideStock = Boolean(extraPanel?.enabled && (selectedRecipe.length > 0 || !hasDirectStock));
 
   const defaults = {};
   for (const f of entity.fields ?? []) {
@@ -184,6 +185,7 @@ export default function GenericFormModal({
         payload.stock = 0;
         payload.minStock = 0;
         payload.inventoryCategoryId = null;
+        payload.typeUnity = null;
       }
       await onSubmit(payload, initial);
     } catch (e) {
@@ -206,7 +208,7 @@ export default function GenericFormModal({
         <form onSubmit={handleSubmit(submit)} className="flex flex-col flex-1 min-h-0">
           <div className="p-5 space-y-4 overflow-y-auto flex-1">
             {(entity.fields ?? [])
-              .filter((f) => !(hideStock && ['stock', 'minStock', 'inventoryCategoryId'].includes(f.name)))
+              .filter((f) => !(hideStock && ['stock', 'minStock', 'inventoryCategoryId', 'typeUnity'].includes(f.name)))
               .map((f) => (
                 <Field
                   key={f.name}
@@ -231,12 +233,21 @@ export default function GenericFormModal({
                     <Plus size={14} /> Agregar
                   </button>
                 </div>
-                {hideStock && (
+                {extraPanel?.enabled && selectedRecipe.length > 0 && (
                   <p className="text-xs text-muted">
                     Con receta el stock se controla por los ingredientes; no se captura stock propio del producto.
                   </p>
                 )}
-                {recipe.length === 0 && <p className="text-xs text-muted">Sin receta: se descontará stock directo del producto.</p>}
+                {extraPanel?.enabled && selectedRecipe.length === 0 && !hasDirectStock && (
+                  <p className="text-xs text-muted">
+                    Sin receta y sin stock directo: producto de control interno; no se captura stock ni categoría de inventario.
+                  </p>
+                )}
+                {extraPanel?.enabled && selectedRecipe.length === 0 && hasDirectStock && (
+                  <p className="text-xs text-muted">
+                    Con stock directo: se descuenta el stock propio del producto y se organiza por categoría de inventario.
+                  </p>
+                )}
                 {recipe.map((row, idx) => (
                   <div key={idx} className="flex items-center gap-2">
                     <IngredientSearchSelect

@@ -2,8 +2,17 @@ import { z } from 'zod';
 import prisma from '@/infrastructure/db/prisma/client';
 import { badRequest, conflict, notFound } from '@/core/errors';
 import { productSchema, ingredientSchema } from '@/config/schemas';
+import { calculateRappiPrice } from '@/core/sales/pricing';
 
 export { productSchema, ingredientSchema };
+
+async function rappiMarginPercent(tx, ctx) {
+  const tenant = await tx.tenant.findUnique({
+    where: { id: ctx.tenantId },
+    select: { rappiMarginPercent: true },
+  });
+  return Number(tenant?.rappiMarginPercent ?? 35);
+}
 
 async function validateCategory(tx, ctx, categoryId, { inventory = false } = {}) {
   const category = await tx.category.findFirst({
@@ -55,6 +64,7 @@ export async function createProduct(ctx, raw) {
     return tx.product.create({
       data: {
         ...data,
+        rappiPrice: calculateRappiPrice(data.price, await rappiMarginPercent(tx, ctx)),
         categoryId,
         inventoryCategoryId,
         hasDirectStock: directStock,
@@ -118,6 +128,7 @@ export async function updateProduct(ctx, id, raw) {
       throw badRequest('Un producto con receta no puede tener stock propio: ajuste sus ingredientes');
     }
     data.hasDirectStock = nextDirectStock;
+    data.rappiPrice = calculateRappiPrice(data.price ?? existing.price, await rappiMarginPercent(tx, ctx));
     if (!nextDirectStock) {
       data.stock = 0;
       data.minStock = 0;

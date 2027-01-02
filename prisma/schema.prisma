@@ -96,6 +96,7 @@ model Tenant {
   imapMailbox         String?
   imapSender          String?
   staffDiscountPercent Float          @default(0)
+  rappiMarginPercent  Float           @default(35)
   createdById         Int?
   createdAt           DateTime        @default(now())
   updatedAt           DateTime        @updatedAt

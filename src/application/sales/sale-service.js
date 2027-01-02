@@ -2,7 +2,7 @@ import { z } from 'zod';
 import prisma from '@/infrastructure/db/prisma/client';
 import { badRequest, conflict, notFound } from '@/core/errors';
 import { requirePermission } from '@/core/tenancy/context';
-import { calculateChange, calculateSaleTotals, calculateStaffSaleTotals, roundMoney, splitPayments } from '@/core/sales/pricing';
+import { calculateChange, calculateRappiPrice, calculateSaleTotals, calculateStaffSaleTotals, roundMoney, splitPayments } from '@/core/sales/pricing';
 import { ORDER_TYPES } from '@/core/sales/order-types';
 import { MAX_TABLE_REFERENCE_LENGTH, normalizeTableReference } from '@/core/sales/table-reference';
 import { expectedTotalsFromSales } from '@/core/cash/expected-totals';
@@ -80,7 +80,7 @@ function assertTableReference(ctx, data) {
   return result.value;
 }
 
-async function loadEnrichedItems(tx, ctx, items) {
+async function loadEnrichedItems(tx, ctx, items, tenant = null) {
   const ids = [...new Set(items.map((i) => i.productId))];
   const products = await tx.product.findMany({
     where: { tenantId: ctx.tenantId, id: { in: ids }, isActive: true },
@@ -90,6 +90,8 @@ async function loadEnrichedItems(tx, ctx, items) {
       },
     },
   });
+  const tenantRow = tenant ?? await tx.tenant.findUnique({ where: { id: ctx.tenantId }, select: { rappiMarginPercent: true } });
+  const percent = Number(tenantRow?.rappiMarginPercent ?? 35);
   const byId = new Map(products.map((p) => [p.id, p]));
   return items.map((item) => {
     const product = byId.get(item.productId);
@@ -101,7 +103,7 @@ async function loadEnrichedItems(tx, ctx, items) {
     return {
       ...item,
       unitPrice: item.unitPrice ?? product.price,
-      rappiPrice: product.rappiPrice,
+      rappiPrice: calculateRappiPrice(product.price, percent),
       product,
     };
   });
@@ -139,8 +141,8 @@ export async function createSale(ctx, rawInput) {
 
   const pipeline = buildSalePipeline(ctx);
   const result = await prisma.$transaction(async (tx) => {
-    const items = await loadEnrichedItems(tx, ctx, data.items);
     const tenant = await tx.tenant.findUnique({ where: { id: ctx.tenantId } });
+    const items = await loadEnrichedItems(tx, ctx, data.items, tenant);
     const staffDiscountPercent = data.isStaffSale ? Number(tenant?.staffDiscountPercent ?? 0) : 0;
     const totals = data.isStaffSale
       ? (() => {

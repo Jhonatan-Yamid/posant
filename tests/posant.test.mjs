@@ -10,7 +10,7 @@ import { movementGroupWhere, groupMovementRows } from '@/application/inventory/i
 import CapabilityRegistry from '@/modules/registry/capability-registry';
 import { getInventoryStrategy } from '@/modules/strategies/inventory';
 import { applyStockChanges } from '@/core/inventory/stock-policy';
-import { calculateChange, calculateSaleTotals, calculateStaffSaleTotals, splitPayments } from '@/core/sales/pricing';
+import { calculateChange, calculateRappiPrice, calculateSaleTotals, calculateStaffSaleTotals, splitPayments } from '@/core/sales/pricing';
 import { ORDER_TYPES } from '@/core/sales/order-types';
 import { formatComanda, formatTicket, buildWhatsAppLink } from '@/infrastructure/printers/thermal';
 import { normalizeTableReference, formatTableLine, tableInputValue } from '@/core/sales/table-reference';
@@ -843,4 +843,23 @@ test('SPEC-0024: exención de descuento de personal expuesta en formulario y lis
   assert.ok(products.fields.some((f) => f.name === 'isStaffDiscountExempt' && f.type === 'boolean' && f.default === false));
   assert.ok(products.columns.some((c) => c.key === 'isStaffDiscountExempt'));
   assert.equal(productSchema.parse({ name: 'Exento', price: 1000, categoryId: 1 }).isStaffDiscountExempt, false);
+});
+
+test('SPEC-0025: categoría de inventario y stock propio solo con stock directo en la configuración', () => {
+  const products = getEntity('products');
+  const fieldNames = products.fields.map((f) => f.name);
+  assert.ok(fieldNames.includes('hasDirectStock'));
+  assert.ok(fieldNames.includes('inventoryCategoryId'));
+  assert.ok(fieldNames.includes('stock'));
+  assert.ok(!fieldNames.includes('rappiPrice'));
+});
+
+test('SPEC-0026: precio Rappi calculado y nunca editable por esquema o configuración', () => {
+  assert.equal(calculateRappiPrice(10000), 13500);
+  assert.equal(calculateRappiPrice(10000, 20), 12000);
+  assert.equal(calculateRappiPrice(15500, 35), 20925);
+  assert.ok(!('rappiPrice' in productSchema.shape), 'productSchema no acepta rappiPrice del cliente');
+  const products = getEntity('products');
+  assert.ok(!products.fields.some((f) => f.name === 'rappiPrice'));
+  assert.ok(products.columns.some((c) => c.key === 'rappiPrice' && c.label.includes('calc.')));
 });

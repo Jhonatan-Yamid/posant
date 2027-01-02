@@ -1246,6 +1246,112 @@ await check('SPEC-0024: ADMIN exime un producto del descuento de personal desde 
   }
 });
 
+await check('SPEC-0025/0026: categoría de inventario solo con stock directo y precio Rappi calculado', async () => {
+  const menuCat = await db.category.findFirstOrThrow({ where: { tenantId: tenant.id, isInventory: false } });
+  const invCat = await db.category.findFirstOrThrow({ where: { tenantId: tenant.id, isInventory: true } });
+  const created = await admin.api('/api/products', {
+    method: 'POST',
+    body: {
+      name: 'Control interno test', price: 10000, categoryId: menuCat.id,
+      inventoryCategoryId: invCat.id, stock: 7, rappiPrice: 1, hasDirectStock: false,
+    },
+  });
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  const productId = created.body.item.id;
+  let row = await db.product.findUniqueOrThrow({ where: { id: productId } });
+  assert.equal(row.inventoryCategoryId, null);
+  assert.equal(row.stock, 0);
+  assert.equal(row.rappiPrice, 13500);
+
+  const patched = await admin.api(`/api/products/${productId}`, {
+    method: 'PATCH', body: { price: 20000, rappiPrice: 1, inventoryCategoryId: invCat.id },
+  });
+  assert.equal(patched.status, 200, JSON.stringify(patched.body));
+  row = await db.product.findUniqueOrThrow({ where: { id: productId } });
+  assert.equal(row.rappiPrice, 27000);
+  assert.equal(row.inventoryCategoryId, null);
+
+  const direct = await admin.api(`/api/products/${productId}`, {
+    method: 'PATCH', body: { hasDirectStock: true, inventoryCategoryId: invCat.id, stock: 5, minStock: 1, rappiPrice: 2 },
+  });
+  assert.equal(direct.status, 200, JSON.stringify(direct.body));
+  row = await db.product.findUniqueOrThrow({ where: { id: productId } });
+  assert.equal(row.hasDirectStock, true);
+  assert.equal(row.inventoryCategoryId, invCat.id);
+  assert.equal(row.stock, 5);
+  assert.equal(row.rappiPrice, 27000);
+
+  const catalog = await worker.api('/api/catalog/search?q=Control%20interno%20test');
+  assert.equal(catalog.status, 200);
+  assert.equal(catalog.body.items.find((i) => i.id === productId).rappiPrice, 27000);
+  await db.product.delete({ where: { id: productId } });
+});
+
+await check('SPEC-0026/0027: porcentaje Rappi configurable y borrador masivo con lista descendente y publicación', async () => {
+  const originalPercent = Number((await db.tenant.findUniqueOrThrow({ where: { id: tenant.id } })).rappiMarginPercent ?? 35);
+  const menuCat = await db.category.findFirstOrThrow({ where: { tenantId: tenant.id, isInventory: false } });
+  const p1 = await admin.api('/api/products', { method: 'POST', body: { name: 'Draft Test A', price: 10000, categoryId: menuCat.id } });
+  const p2 = await admin.api('/api/products', { method: 'POST', body: { name: 'Draft Test B', price: 8000, categoryId: menuCat.id } });
+  assert.equal(p1.status, 201, JSON.stringify(p1.body));
+  assert.equal(p2.status, 201, JSON.stringify(p2.body));
+  const ids = [p1.body.item.id, p2.body.item.id];
+  let batchId = null;
+  try {
+    const denied = await worker.api('/api/settings', { method: 'PATCH', body: { rappiMarginPercent: 20 } });
+    assert.equal(denied.status, 403);
+    const settings = await admin.api('/api/settings', { method: 'PATCH', body: { rappiMarginPercent: 20 } });
+    assert.equal(settings.status, 200, JSON.stringify(settings.body));
+    assert.equal(Number(settings.body.tenant.rappiMarginPercent), 20);
+    assert.equal((await db.product.findUniqueOrThrow({ where: { id: ids[0] } })).rappiPrice, 12000);
+    const catalog = await worker.api('/api/catalog/search?q=Draft%20Test%20A');
+    assert.equal(catalog.status, 200);
+    assert.equal(catalog.body.items.find((i) => i.id === ids[0]).rappiPrice, 12000);
+
+    const created = await admin.api('/api/price-drafts', { method: 'POST', body: { name: 'Lote Test SPEC-0027', items: [] } });
+    assert.equal(created.status, 201, JSON.stringify(created.body));
+    batchId = created.body.item.id;
+    const added = await admin.api(`/api/price-drafts/${batchId}/items`, {
+      method: 'POST',
+      body: {
+        items: [
+          { productId: ids[0], draftPrice: 15000, draftRappiPrice: 1, notes: 'subida' },
+          { productId: ids[1], draftPrice: 9000, draftRappiPrice: 2 },
+        ],
+      },
+    });
+    assert.equal(added.status, 201, JSON.stringify(added.body));
+    assert.equal(added.body.item.items.length, 2);
+    const draftA = added.body.item.items.find((i) => i.productId === ids[0]);
+    assert.equal(draftA.draftRappiPrice, 18000);
+    assert.equal(draftA.currentPrice, 10000);
+
+    const list = await admin.api('/api/price-drafts');
+    assert.equal(list.status, 200);
+    const sorted = [...list.body.items].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt) || b.id - a.id);
+    assert.deepEqual(list.body.items.map((i) => i.id), sorted.map((i) => i.id), 'Lotes en orden descendente');
+
+    const published = await admin.api(`/api/price-drafts/${batchId}/publish`, { method: 'POST' });
+    assert.equal(published.status, 200, JSON.stringify(published.body));
+    assert.equal(published.body.item.status, 'PUBLISHED');
+    const afterA = await db.product.findUniqueOrThrow({ where: { id: ids[0] } });
+    assert.equal(afterA.price, 15000);
+    assert.equal(afterA.rappiPrice, 18000);
+    const history = await db.priceHistory.findMany({ where: { tenantId: tenant.id, batchId } });
+    assert.equal(history.length, 2);
+    assert.ok(history.some((h) => h.productId === ids[0] && h.oldPrice === 10000 && h.newPrice === 15000 && h.newRappi === 18000));
+  } finally {
+    if (batchId) await db.priceDraftBatch.deleteMany({ where: { id: batchId } });
+    await db.priceHistory.deleteMany({ where: { tenantId: tenant.id, productId: { in: ids } } });
+    await db.product.deleteMany({ where: { id: { in: ids } } });
+    await db.tenant.update({ where: { id: tenant.id }, data: { rappiMarginPercent: originalPercent } });
+    const products = await db.product.findMany({ where: { tenantId: tenant.id }, select: { id: true, price: true } });
+    for (const p of products) {
+      const rappiPrice = Math.round((p.price * (1 + originalPercent / 100) + Number.EPSILON) * 100) / 100;
+      await db.product.update({ where: { id: p.id }, data: { rappiPrice } });
+    }
+  }
+});
+
 await db.$disconnect();
 const failed = results.filter(([, status]) => status !== 'OK');
 console.log(`\n${results.length - failed.length}/${results.length} verificaciones exitosas`);

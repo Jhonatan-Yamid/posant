@@ -1,11 +1,11 @@
 import { z } from 'zod';
 import prisma from '@/infrastructure/db/prisma/client';
 import { badRequest, conflict, notFound } from '@/core/errors';
+import { calculateRappiPrice } from '@/core/sales/pricing';
 
 const priceDraftItemSchema = z.object({
   productId: z.number().int().positive(),
   draftPrice: z.number().min(0),
-  draftRappiPrice: z.number().min(0).nullable().optional(),
   notes: z.string().max(300).nullable().optional(),
 });
 
@@ -17,15 +17,19 @@ const createBatchSchema = z.object({
 
 const updateDraftSchema = z.object({
   draftPrice: z.number().min(0).optional(),
-  draftRappiPrice: z.number().min(0).nullable().optional(),
   notes: z.string().max(300).nullable().optional(),
   isSelected: z.boolean().optional(),
 });
 
+async function rappiMarginPercent(tx, ctx) {
+  const tenant = await tx.tenant.findUnique({ where: { id: ctx.tenantId }, select: { rappiMarginPercent: true } });
+  return Number(tenant?.rappiMarginPercent ?? 35);
+}
+
 export async function listBatches(ctx) {
   const batches = await prisma.priceDraftBatch.findMany({
     where: { tenantId: ctx.tenantId },
-    orderBy: { createdAt: 'desc' },
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     include: { items: { include: { product: { select: { id: true, name: true, barcode: true, category: { select: { name: true } } } } } } },
   });
   return batches.map((batch) => ({
@@ -44,6 +48,7 @@ export async function createBatch(ctx, raw) {
     const priceById = new Map(products.map((p) => [p.id, p.price]));
     const validItems = data.items.filter((i) => priceById.has(i.productId));
     if (validItems.length !== data.items.length) throw badRequest('Algunos productos no existen en este tenant');
+    const percent = await rappiMarginPercent(tx, ctx);
 
     return tx.priceDraftBatch.create({
       data: {
@@ -57,7 +62,7 @@ export async function createBatch(ctx, raw) {
             productId: i.productId,
             currentPrice: priceById.get(i.productId),
             draftPrice: i.draftPrice,
-            draftRappiPrice: i.draftRappiPrice ?? null,
+            draftRappiPrice: calculateRappiPrice(i.draftPrice, percent),
             notes: i.notes ?? null,
           })),
         },
@@ -80,8 +85,10 @@ export async function addBatchItems(ctx, batchId, raw) {
       select: { id: true, price: true },
     });
     const priceById = new Map(products.map((p) => [p.id, p.price]));
+    const percent = await rappiMarginPercent(tx, ctx);
     for (const item of data.items) {
       if (!priceById.has(item.productId)) throw badRequest(`Producto ${item.productId} no válido`);
+      const draftRappiPrice = calculateRappiPrice(item.draftPrice, percent);
       await tx.productPriceDraft.upsert({
         where: { batchId_productId: { batchId: batch.id, productId: item.productId } },
         create: {
@@ -90,12 +97,12 @@ export async function addBatchItems(ctx, batchId, raw) {
           productId: item.productId,
           currentPrice: priceById.get(item.productId),
           draftPrice: item.draftPrice,
-          draftRappiPrice: item.draftRappiPrice ?? null,
+          draftRappiPrice,
           notes: item.notes ?? null,
         },
         update: {
           draftPrice: item.draftPrice,
-          draftRappiPrice: item.draftRappiPrice ?? null,
+          draftRappiPrice,
           notes: item.notes ?? null,
         },
       });
@@ -128,6 +135,7 @@ export async function publishBatch(ctx, batchId) {
     });
     if (!batch) throw notFound('Lote no encontrado');
     if (batch.status !== 'DRAFT') throw conflict('El lote ya fue publicado o cancelado');
+    const percent = await rappiMarginPercent(tx, ctx);
 
     for (const item of batch.items) {
       const product = await tx.product.findFirst({
@@ -135,9 +143,10 @@ export async function publishBatch(ctx, batchId) {
         select: { id: true, price: true, rappiPrice: true },
       });
       if (!product) continue;
+      const newRappi = calculateRappiPrice(item.draftPrice, percent);
       await tx.product.update({
         where: { id: product.id },
-        data: { price: item.draftPrice, rappiPrice: item.draftRappiPrice },
+        data: { price: item.draftPrice, rappiPrice: newRappi },
       });
       await tx.priceHistory.create({
         data: {
@@ -146,8 +155,8 @@ export async function publishBatch(ctx, batchId) {
           batchId: batch.id,
           oldPrice: product.price,
           newPrice: item.draftPrice,
-          oldRappi: product.rappiPrice,
-          newRappi: item.draftRappiPrice,
+          oldRappi: calculateRappiPrice(product.price, percent),
+          newRappi,
           changedById: ctx.userId,
         },
       });

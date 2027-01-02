@@ -41,6 +41,7 @@ export default function SettingsScreen() {
       logoUrl: d.tenant?.logoUrl ?? '',
       taxPercentage: d.tenant?.taxPercentage ?? 0,
       staffDiscountPercent: d.tenant?.staffDiscountPercent ?? 0,
+      rappiMarginPercent: d.tenant?.rappiMarginPercent ?? 35,
       stockZeroPolicy: d.tenant?.stockZeroPolicy ?? 'BLOCK',
       capabilities: d.tenant?.capabilities ?? {},
       cloudinaryCloudName: d.tenant?.cloudinaryCloudName ?? '',
@@ -76,6 +77,7 @@ export default function SettingsScreen() {
         ...form,
         taxPercentage: Number(form.taxPercentage || 0),
         staffDiscountPercent: Number(form.staffDiscountPercent || 0),
+        rappiMarginPercent: Number(form.rappiMarginPercent ?? 35),
         imapPort: form.imapPort === '' || form.imapPort == null ? null : Number(form.imapPort),
         branchId,
         ...branchForm,
@@ -230,6 +232,20 @@ export default function SettingsScreen() {
               className="w-full rounded-2xl bg-surface2 border border-line px-4 py-3 text-sm disabled:opacity-70"
             />
             <p className="text-[11px] text-muted mt-1">Aplica a productos no exentos en ventas «Para mí»; se registra como deuda de nómina sin afectar caja.</p>
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-muted mb-1">Porcentaje aplicación Rappi (%)</label>
+            <input
+              type="number"
+              min="0"
+              max="100"
+              step="0.01"
+              disabled={!editable}
+              value={form.rappiMarginPercent ?? 35}
+              onChange={(e) => setForm((f) => ({ ...f, rappiMarginPercent: e.target.value }))}
+              className="w-full rounded-2xl bg-surface2 border border-line px-4 py-3 text-sm disabled:opacity-70"
+            />
+            <p className="text-[11px] text-muted mt-1">Precio Rappi calculado automáticamente = precio normal + este porcentaje (35% por defecto). No se edita por producto.</p>
           </div>
           <div>
             <label className="block text-xs font-semibold text-muted mb-1">Política de stock en 0</label>

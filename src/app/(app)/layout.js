@@ -16,7 +16,7 @@ export default async function ProtectedLayout({ children }) {
       select: {
         id: true, name: true, slug: true, type: true, nit: true, address: true, phone: true,
         themeMode: true, primaryColor: true, logoUrl: true, taxPercentage: true,
-        stockZeroPolicy: true, capabilities: true, staffDiscountPercent: true,
+        stockZeroPolicy: true, capabilities: true, staffDiscountPercent: true, rappiMarginPercent: true,
       },
     }),
     prisma.user.findUnique({

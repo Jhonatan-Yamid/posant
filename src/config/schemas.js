@@ -22,7 +22,6 @@ export const productSchema = z.object({
   description: z.string().max(2000).nullable().optional(),
   preparationRecipe: z.string().max(10000).nullable().optional(),
   price: z.number().min(0),
-  rappiPrice: z.number().min(0).nullable().optional(),
   stock: z.number().min(0).default(0),
   minStock: z.number().min(0).default(0),
   typeUnity: unitSchema.nullable().optional(),
